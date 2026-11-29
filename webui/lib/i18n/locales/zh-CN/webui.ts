@@ -570,6 +570,8 @@ export const zhCNWebui = {
     memoryTailLabel: "内存 Tail",
     retentionLabel: "保留",
     retentionDays: "{days}天",
+    retentionSizeLabel: "保留条数",
+    retentionUnlimited: "不限制",
     insightsTab: "聚合",
     readRecordsFailed: "读取查询记录失败",
     readMatcherStatsFailed: "读取 matcher 命中率失败",

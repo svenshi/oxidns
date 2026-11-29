@@ -633,6 +633,8 @@ export const WEBUI = {
     memoryTailLabel: "webui.queryRecorder.memoryTailLabel",
     retentionLabel: "webui.queryRecorder.retentionLabel",
     retentionDays: "webui.queryRecorder.retentionDays",
+    retentionSizeLabel: "webui.queryRecorder.retentionSizeLabel",
+    retentionUnlimited: "webui.queryRecorder.retentionUnlimited",
     insightsTab: "webui.queryRecorder.insightsTab",
     readRecordsFailed: "webui.queryRecorder.readRecordsFailed",
     readMatcherStatsFailed: "webui.queryRecorder.readMatcherStatsFailed",

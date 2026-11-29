@@ -591,6 +591,8 @@ export const enUSWebui = {
     memoryTailLabel: "Memory tail",
     retentionLabel: "Retention",
     retentionDays: "{days} days",
+    retentionSizeLabel: "Retention size",
+    retentionUnlimited: "No limit",
     insightsTab: "Insights",
     readRecordsFailed: "Failed to read query records",
     readMatcherStatsFailed: "Failed to read matcher hit rate",
