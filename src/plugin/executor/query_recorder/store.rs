@@ -201,6 +201,9 @@ fn flush_pending_coordinated(
     context: &WriterThreadContext,
 ) -> Result<()> {
     let prepared = prepare_pending(pending)?;
+    // Size enforcement only needs to react to growth: the record count can
+    // only exceed the limit through writes, so idle flushes skip the count.
+    let wrote_records = !prepared.is_empty();
     {
         let _access = context.database_coordinator.read_access()?;
         let _writer = context.database_coordinator.writer()?;
@@ -213,12 +216,14 @@ fn flush_pending_coordinated(
             &context.broadcaster,
         )?;
     }
-    enforce_size_limit(
-        conn,
-        &context.tables,
-        &context.database_coordinator,
-        context.retention_size,
-    );
+    if wrote_records {
+        enforce_size_limit(
+            conn,
+            &context.tables,
+            &context.database_coordinator,
+            context.retention_size,
+        );
+    }
     Ok(())
 }
 
