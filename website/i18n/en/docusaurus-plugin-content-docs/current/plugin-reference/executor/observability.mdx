@@ -283,6 +283,7 @@ To reclaim space manually, resolve the actual `path` first (relative paths use t
 
 - Set `retention_days` to control how long records are kept; expired records are cleaned up every `cleanup_interval_hours`. `retention_size` additionally trims by record count right after each background write; whichever threshold is reached first triggers cleanup. Small deletions may not immediately shrink the file, but the freed space can be reused for new records.
 - With `retention_size` enabled, steady-state disk usage stays around the record volume of that count; on an existing large database, the file shrinks only after the next periodic space reclamation. Deletion causes disk operations comparable to writes, so sustained high traffic still produces steady write activity.
+- On storage-constrained devices (e.g. OpenWrt), point `path` at a memory-backed filesystem (tmpfs, typically `/tmp`) for zero flash writes and a clean slate on reboot. The database lives in RAM, so pair it with a small `retention_size` and disable the plugin when not debugging.
 - Multiple recorders can share a database file. History is isolated by tag, so clearing one recorder preserves the others.
 - `client_ip` is the source address OxiDNS sees. Local forwarding may make it appear as `127.0.0.1` instead of the actual device address.
 - The first space reclamation on an older database may require temporary disk space and briefly pause history queries and record writes. DNS resolution continues.
