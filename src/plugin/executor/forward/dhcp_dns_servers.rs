@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! Forward to automatically discovered DNS on the default network.
+//! Network changes retire the shared upstream snapshot; gateway fallback
+//! policy remains local to each executor.
+
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
 
@@ -151,23 +155,17 @@ impl TransportGeneration {
                 family.push(upstream);
             }
         }
-        for (index, gateway) in addresses.gateways.into_iter().enumerate() {
-            if let Some(gateway) = gateway
-                && let Some(upstream) = generation
-                    .discovered(if index == 0 {
-                        IpStack::Ipv4
-                    } else {
-                        IpStack::Ipv6
-                    })
+        let [gateway4, gateway6] = addresses.gateways;
+        for (gateway, advertised) in [(gateway4, &generation.ipv4), (gateway6, &generation.ipv6)] {
+            if let Some(ip) = gateway
+                && let Some(upstream) = advertised
                     .iter()
-                    .find(|upstream| upstream.connection_info().remote_ip == Some(gateway))
+                    .find(|upstream| upstream.connection_info().remote_ip == Some(ip))
                     .cloned()
-                    .or_else(|| build(gateway))
+                    .or_else(|| build(ip))
             {
                 generation.gateways.push(upstream);
-            }
-            if index == 0 {
-                generation.gateway_split = generation.gateways.len();
+                generation.gateway_split += usize::from(ip.is_ipv4());
             }
         }
         generation
@@ -224,7 +222,7 @@ impl TransportState {
     async fn watch(&self) -> std::io::Result<()> {
         let mut resolver = DefaultResolver::new()?;
         loop {
-            self.publish(TransportGeneration::build(resolver.refresh().await?));
+            self.publish(TransportGeneration::build(&resolver.refresh().await?));
             resolver.changed().await?;
             // Clear and cancel the prior generation even if the same IPs
             // are reachable again after this network transition.
@@ -562,84 +560,41 @@ mod tests {
             DNSClass::IN,
         ));
 
+        use GatewayFallback::{Default as Auto, False as Off, True as Retry};
+        use Reply::{Empty, Error, Negative, Positive};
+
+        let negative = Some((Rcode::NXDomain, 0));
+        let positive = Some((Rcode::NoError, 1));
+        let dns_negative = Some((DNS, Negative));
+        let dns_positive = Some((DNS, Positive));
+        let dns_only: &[_] = &[DNS];
+        let gateway_only: &[_] = &[GATEWAY];
+        let both: &[_] = &[DNS, GATEWAY];
+
         for (mode, primary, gateway, expected_calls, expected_response) in [
+            (Auto, dns_negative, Positive, dns_only, negative),
+            (Auto, None, Positive, gateway_only, positive),
+            (Off, dns_negative, Positive, dns_only, negative),
             (
-                GatewayFallback::Default,
-                Some((DNS, Reply::Negative)),
-                Reply::Positive,
-                &[DNS][..],
-                Some((Rcode::NXDomain, 0)),
+                Off,
+                Some((GATEWAY, Positive)),
+                Error,
+                gateway_only,
+                positive,
             ),
+            (Off, None, Positive, &[], None),
+            (Retry, None, Positive, gateway_only, positive),
+            (Retry, dns_positive, Error, dns_only, positive),
+            (Retry, dns_negative, Positive, both, positive),
+            (Retry, Some((DNS, Empty)), Positive, both, positive),
+            (Retry, Some((DNS, Error)), Positive, both, positive),
+            (Retry, dns_negative, Error, both, negative),
             (
-                GatewayFallback::Default,
-                None,
-                Reply::Positive,
-                &[GATEWAY],
-                Some((Rcode::NoError, 1)),
-            ),
-            (
-                GatewayFallback::False,
-                Some((DNS, Reply::Negative)),
-                Reply::Positive,
-                &[DNS],
-                Some((Rcode::NXDomain, 0)),
-            ),
-            (
-                GatewayFallback::False,
-                Some((GATEWAY, Reply::Positive)),
-                Reply::Error,
-                &[GATEWAY],
-                Some((Rcode::NoError, 1)),
-            ),
-            (GatewayFallback::False, None, Reply::Positive, &[], None),
-            (
-                GatewayFallback::True,
-                None,
-                Reply::Positive,
-                &[GATEWAY],
-                Some((Rcode::NoError, 1)),
-            ),
-            (
-                GatewayFallback::True,
-                Some((DNS, Reply::Positive)),
-                Reply::Error,
-                &[DNS],
-                Some((Rcode::NoError, 1)),
-            ),
-            (
-                GatewayFallback::True,
-                Some((DNS, Reply::Negative)),
-                Reply::Positive,
-                &[DNS, GATEWAY],
-                Some((Rcode::NoError, 1)),
-            ),
-            (
-                GatewayFallback::True,
-                Some((DNS, Reply::Empty)),
-                Reply::Positive,
-                &[DNS, GATEWAY],
-                Some((Rcode::NoError, 1)),
-            ),
-            (
-                GatewayFallback::True,
-                Some((DNS, Reply::Error)),
-                Reply::Positive,
-                &[DNS, GATEWAY],
-                Some((Rcode::NoError, 1)),
-            ),
-            (
-                GatewayFallback::True,
-                Some((DNS, Reply::Negative)),
-                Reply::Error,
-                &[DNS, GATEWAY],
-                Some((Rcode::NXDomain, 0)),
-            ),
-            (
-                GatewayFallback::True,
-                Some((GATEWAY, Reply::Negative)),
-                Reply::Positive,
-                &[GATEWAY],
-                Some((Rcode::NXDomain, 0)),
+                Retry,
+                Some((GATEWAY, Negative)),
+                Positive,
+                gateway_only,
+                negative,
             ),
         ] {
             let calls = Arc::new(std::sync::Mutex::new(Vec::new()));

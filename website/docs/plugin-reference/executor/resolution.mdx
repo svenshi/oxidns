@@ -351,7 +351,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
   - `default`（省略时）：仅在所选地址族都没有发现可用 DNS 时尝试网关。双栈下任一族发现 DNS，都不会尝试网关。
   - `true`：也在已发现的 DNS 查询失败，或按 `response_selection` 选出的响应没有完整答案时（例如 NXDOMAIN 或空答案）再尝试网关。已查询过的地址不会重复尝试；如果网关也没有完整答案，保留原 DNS 响应（如有）。
   - `false`：不以默认网关兜底。DHCP 或 RA 明确下发的 DNS 地址仍照常使用，即使它恰好也是网关。
-- `concurrent`：省略时并发查询所有发现的地址（最多 32 个）；设为 `1` 时只查询按发现顺序的第一个地址。
+- `concurrent`：省略时并发查询所有发现的地址（最多 32 个）；设为 `1` 时每个阶段只查询第一个地址；开启查询失败回退时，DNS 和网关各算一个阶段。
 - `response_selection`：与 [`forward`](#forward) 使用同样的响应选择策略，默认 `balanced`。
 - `short_circuit`：成功收到响应后是否停止执行链，默认 `false`。
 - 不接受静态 `upstreams`；需要固定上游时用 `forward`。
@@ -359,8 +359,6 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 首个查询时探测地址，在收到支持的网络变更通知后重新探测。发现的地址通过普通 DNS 直连；DHCP 可以下发公网地址，所以这不是「只问局域网」的保证。不要让本地域名共用跨网络答案缓存。必须确保本地域名不出网时，请显式配置可信的局域网 DNS。
 
 运行平台：Linux 直接向内核读取默认路由、本机地址和变更通知，不需要 iproute2；若系统使用 NetworkManager 或 systemd-networkd，可读取其公开的 DHCPv6 选项或带来源的 RA DNS。macOS 读取默认 IPv6 网络服务的动态 DHCPv6／RA 状态。Windows 目前没有采用能区分 DHCPv6／RA 与手动配置的读取接口，因此 IPv6 只用合格的默认网关回退。插件不读取网卡当前生效的 IPv6 DNS 列表。仅 DNS 变化不一定触发重新发现。
-
-从实验分支迁移：把 `type: forward` 改成 `type: dhcp_dns_servers`，删除 `args.default_resolver`，保留插件的 `tag` 和其他选项。
 
 ---
 

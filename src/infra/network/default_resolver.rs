@@ -65,43 +65,36 @@ impl Monitor {
     }
 }
 
-/// The shared list of system-discovered DNS addresses, independent of
-/// forwarding.
+/// Discover system DNS while watching for changes to the default network.
 pub(crate) struct DefaultResolver {
-    addresses: ResolverAddresses,
     monitor: Monitor,
 }
 
 impl DefaultResolver {
     pub(crate) fn new() -> io::Result<Self> {
         Ok(Self {
-            addresses: ResolverAddresses::default(),
             monitor: Monitor::new()?,
         })
     }
 
-    /// Cache the first complete observation. A newer event supersedes any read
-    /// that was still in progress when it arrived.
-    pub(crate) async fn refresh(&mut self) -> io::Result<&ResolverAddresses> {
+    /// A newer event supersedes any observation still in progress.
+    pub(crate) async fn refresh(&mut self) -> io::Result<ResolverAddresses> {
         loop {
             tokio::select! {
                 biased;
                 event = self.monitor.changed() => event?,
                 result = discover() => {
-                    self.addresses = result.unwrap_or_else(|error| {
+                    return Ok(result.unwrap_or_else(|error| {
                         tracing::debug!(%error, "Default DNS discovery failed");
                         ResolverAddresses::default()
-                    });
-                    return Ok(&self.addresses);
+                    }));
                 }
             }
         }
     }
 
     pub(crate) async fn changed(&mut self) -> io::Result<()> {
-        self.monitor.changed().await?;
-        self.addresses = ResolverAddresses::default();
-        Ok(())
+        self.monitor.changed().await
     }
 }
 

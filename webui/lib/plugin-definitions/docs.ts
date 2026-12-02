@@ -581,7 +581,7 @@ export const pluginFieldDocs = {
   },
   edns0opt: {
     codes:
-      '`codes` 为 EDNS0 option code 列表。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义需要存在的 EDNS0 option code 集合。\n- 支持整数与十进制数字字符串（例如 `8` 与 `"8"` 等价），可在同一列表中混用，统一按 u16 校验；不提供 code 别名。\n- 运行影响：\n  - 列表为空时配置解析失败，不会静默生成永不命中的 matcher。',
+      "`codes` 为 EDNS0 option code 列表。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义需要存在的 EDNS0 option code 集合。\n- 支持整数与十进制数字字符串（例如 `8` 与 `\"8\"` 等价），可在同一列表中混用，统一按 u16 校验；不提供 code 别名。\n- 运行影响：\n  - 列表为空时配置解析失败，不会静默生成永不命中的 matcher。",
     require:
       "- 类型：`string`；必填：否；默认值：`any`\n- 支持取值：\n  - `any`：任一配置 code 存在即命中\n  - `all`：全部配置 code 都必须存在\n- 运行影响：只影响多个 code 之间的组合判断方式。",
     source:
