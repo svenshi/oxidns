@@ -132,7 +132,7 @@ ripset = { package = "oxidns-ripset", version = "0.1.3", path = "crates/ripset",
 [target.'cfg(windows)'.dependencies]
 zip = { version = "9", optional = true }
 windows-service = "0.8"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Networking_WinSock", "Win32_System_IO"] }
 
 
 # =============================================================================
@@ -207,6 +207,7 @@ full = [
     "upstream-doh3",
     "plugin-mikrotik",
     "plugin-ipset",
+    "plugin-dhcp-dns-servers",
 ]
 
 # --- Management API surface ------------------------------------------------
@@ -284,6 +285,12 @@ plugin-query-recorder = ["api", "_sequence-step-recording", "dep:rusqlite", "dep
 
 # `ipset` + `nftset` executors (Linux netlink-backed firewall set sync).
 plugin-ipset = ["dep:ripset"]
+
+# `dhcp_dns_servers` executor (default-network DNS discovery).
+plugin-dhcp-dns-servers = [
+    "windows/Win32_NetworkManagement_IpHelper",
+    "windows/Win32_NetworkManagement_Ndis",
+]
 
 # `cron` executor (cron-expression scheduled triggers).
 plugin-cron = ["_task-cron"]

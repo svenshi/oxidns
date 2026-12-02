@@ -380,7 +380,10 @@ plugins:
       listen: "127.0.0.1:0"
 "#;
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(all(
+    feature = "plugin-dhcp-dns-servers",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 #[tokio::test]
 async fn dhcp_dns_servers_registers_as_executor_with_optional_args() {
     start_ok(DHCP_DNS_SERVER_CONFIG).await;
@@ -391,7 +394,10 @@ async fn dhcp_dns_servers_registers_as_executor_with_optional_args() {
     start_ok(&configured).await;
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(all(
+    feature = "plugin-dhcp-dns-servers",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 #[tokio::test]
 async fn dhcp_dns_servers_rejects_static_upstreams() {
     let configured = DHCP_DNS_SERVER_CONFIG.replace(
@@ -405,11 +411,21 @@ async fn dhcp_dns_servers_rejects_static_upstreams() {
     );
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(all(
+    feature = "plugin-dhcp-dns-servers",
+    not(any(target_os = "linux", target_os = "macos", windows))
+))]
 #[tokio::test]
 async fn dhcp_dns_servers_reports_unsupported_platform() {
     let err = start_error(DHCP_DNS_SERVER_CONFIG).await;
     assert!(err.contains("not supported on this platform"), "{err}");
+}
+
+#[cfg(not(feature = "plugin-dhcp-dns-servers"))]
+#[tokio::test]
+async fn dhcp_dns_servers_is_not_registered_without_feature() {
+    let error = start_error(DHCP_DNS_SERVER_CONFIG).await;
+    assert!(error.contains("dhcp_dns_servers"), "{error}");
 }
 
 #[tokio::test]
