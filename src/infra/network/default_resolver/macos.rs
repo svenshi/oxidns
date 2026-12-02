@@ -6,69 +6,80 @@ use std::net::IpAddr;
 
 use tokio::sync::Semaphore;
 
-use super::{Network, output, parse_addresses};
+use super::{COMMAND_TIMEOUT, DnsRead, Network, checked_stdout, command_output, output};
 
-// A timed-out async discovery cannot cancel an active blocking CF call.
+// One blocking call per family; a stuck IPv6 read must not starve IPv4.
+static IPV4_DISCOVERY: Semaphore = Semaphore::const_new(1);
 static IPV6_DISCOVERY: Semaphore = Semaphore::const_new(1);
 
 pub(super) async fn discover() -> io::Result<Network> {
-    let (route4, route6, local) = tokio::join!(
-        output("/sbin/route", &["-n", "get", "-inet", "default"]),
-        output("/sbin/route", &["-n", "get", "-inet6", "default"]),
+    let ((dns4, gateway4), (dns6, gateway6), local) = tokio::join!(
+        discover_family("-inet"),
+        discover_family("-inet6"),
         output("/sbin/ifconfig", &[]),
     );
-    let route4 = route4.unwrap_or_default();
-    let route6 = route6.unwrap_or_default();
-    let gateways = [
-        field(&route4, "gateway:")
-            .and_then(|value| value.parse().ok())
-            .filter(IpAddr::is_ipv4),
-        field(&route6, "gateway:")
-            .and_then(|value| value.parse().ok())
-            .filter(IpAddr::is_ipv6),
-    ];
-    let (dns4, dns6) = tokio::join!(
-        async {
-            let Some(interface) = route_interface(&route4) else {
-                return Vec::new();
-            };
-            output(
-                "/usr/sbin/ipconfig",
-                &["getoption", interface, "domain_name_server"],
-            )
+    Ok(([dns4, dns6], [gateway4, gateway6], local_addresses(&local?)))
+}
+
+async fn discover_family(family: &str) -> (DnsRead, Option<IpAddr>) {
+    let route = match command_output("/sbin/route", &["-n", "get", family, "default"])
+        .await
+        .and_then(read_route)
+    {
+        Ok(Some(route)) => route,
+        Ok(None) => return (DnsRead::Observed(Vec::new()), None),
+        Err(_) => return (DnsRead::Unavailable(Vec::new()), None),
+    };
+    let ipv6 = family == "-inet6";
+    let gateway = field(&route, "gateway:")
+        .and_then(|value| value.parse().ok())
+        .filter(|ip: &IpAddr| ip.is_ipv6() == ipv6);
+    let Some(interface) = route_interface(&route) else {
+        return (DnsRead::Unavailable(Vec::new()), None);
+    };
+    let limit = if ipv6 {
+        &IPV6_DISCOVERY
+    } else {
+        &IPV4_DISCOVERY
+    };
+    let interface = interface.to_owned();
+    let result = tokio::time::timeout(COMMAND_TIMEOUT, async {
+        let permit = limit
+            .acquire()
             .await
-            .map(|value| {
-                parse_addresses(&value)
-                    .into_iter()
-                    .filter(IpAddr::is_ipv4)
-                    .collect()
-            })
-            .unwrap_or_default()
-        },
-        async {
-            let Some(interface) = route_interface(&route6) else {
-                return Vec::new();
-            };
-            let interface = interface.to_owned();
-            let permit = IPV6_DISCOVERY
-                .acquire()
-                .await
-                .expect("static semaphore is never closed");
-            tokio::task::spawn_blocking(move || {
-                let _permit = permit;
+            .expect("static semaphore is never closed");
+        // A detached blocking call keeps its permit until it exits.
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if ipv6 {
                 monitor::ipv6_dns(&interface)
-            })
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default()
-        },
-    );
-    Ok((
-        dns4.into_iter().chain(dns6).collect(),
-        gateways,
-        local_addresses(&local?),
-    ))
+            } else {
+                monitor::ipv4_dns(&interface).map(DnsRead::Observed)
+            }
+        })
+        .await
+        .map_err(io::Error::other)?
+    })
+    .await
+    .map_err(io::Error::other)
+    .and_then(|result| result);
+    (DnsRead::from_read(result), gateway)
+}
+
+fn read_route(result: std::process::Output) -> io::Result<Option<String>> {
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    // Apple's route prints the kernel's ESRCH as "not in table" on the
+    // write path, or "message indicates error 3" in the returned GET.
+    if stderr.lines().any(|line| {
+        line == "route: writing to routing socket: not in table"
+            || line == "route: message indicates error 3: No such process"
+    }) {
+        return Ok(None);
+    }
+    if !stderr.is_empty() {
+        return Err(io::Error::other("could not read default route"));
+    }
+    checked_stdout(result).map(Some)
 }
 
 fn route_interface(route: &str) -> Option<&str> {

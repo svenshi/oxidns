@@ -15,7 +15,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
 };
 use windows::Win32::Networking::WinSock::AF_UNSPEC;
 
-use super::{Network, output, parse_addresses};
+use super::{DnsRead, Network, address_tokens, output, parse_addresses};
 
 // DhcpNameServer holds the lease's DNS option; NameServer is the manual
 // override.
@@ -23,33 +23,37 @@ const DISCOVER: &str = r#"
 $ErrorActionPreference = 'Stop'
 $WarningPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
-$interfaces = @{}
-Get-NetIPInterface -AddressFamily IPv4 | Where-Object ConnectionState -eq Connected |
-    ForEach-Object { $interfaces[$_.InterfaceIndex] = $_ }
-$route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
-    Where-Object { $interfaces.ContainsKey($_.InterfaceIndex) } |
-    Sort-Object { [long]$_.RouteMetric + $interfaces[$_.InterfaceIndex].InterfaceMetric } |
-    Select-Object -First 1
-$adapter = $null
 $gateway = $null
 $dns = ''
-if ($route) {
-    $gateway = $route.NextHop
-    $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -IncludeHidden -ErrorAction SilentlyContinue
-}
-if ($adapter -and $interfaces[$route.InterfaceIndex].Dhcp -eq 'Enabled') {
-    $guid = '{' + ([guid]$adapter.InterfaceGuid).ToString() + '}'
-    $lease = Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $guid) -ErrorAction SilentlyContinue
-    $dns = [string]$lease.DhcpNameServer
-}
+$dns4_ready = $true
+$routes = @(Get-NetRoute -PolicyStore ActiveStore)
+try {
+    $interfaces = @{}
+    Get-NetIPInterface -AddressFamily IPv4 | Where-Object ConnectionState -eq Connected |
+        ForEach-Object { $interfaces[$_.InterfaceIndex] = $_ }
+    $route = $routes |
+        Where-Object { $_.DestinationPrefix -eq '0.0.0.0/0' -and $interfaces.ContainsKey($_.InterfaceIndex) } |
+        Sort-Object { [long]$_.RouteMetric + $interfaces[$_.InterfaceIndex].InterfaceMetric } |
+        Select-Object -First 1
+    if ($route) {
+        $gateway = $route.NextHop
+        if ($interfaces[$route.InterfaceIndex].Dhcp -eq 'Enabled') {
+            $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -IncludeHidden
+            if (-not $adapter.InterfaceGuid) { throw 'No DHCP interface GUID' }
+            $guid = '{' + ([guid]$adapter.InterfaceGuid).ToString() + '}'
+            $lease = Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $guid)
+            $dns = [string]$lease.DhcpNameServer
+        }
+    }
+} catch { $dns4_ready = $false }
 # A configured DNS list does not distinguish DHCPv6/RA from a manual override.
 $gateway6 = $null
 try {
     $interfaces6 = @{}
     Get-NetIPInterface -AddressFamily IPv6 | Where-Object ConnectionState -eq Connected |
         ForEach-Object { $interfaces6[$_.InterfaceIndex] = $_ }
-    $route6 = Get-NetRoute -AddressFamily IPv6 -DestinationPrefix '::/0' -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
-        Where-Object { $interfaces6.ContainsKey($_.InterfaceIndex) } |
+    $route6 = $routes |
+        Where-Object { $_.DestinationPrefix -eq '::/0' -and $interfaces6.ContainsKey($_.InterfaceIndex) } |
         Sort-Object { [long]$_.RouteMetric + $interfaces6[$_.InterfaceIndex].InterfaceMetric } |
         Select-Object -First 1
     if ($route6) {
@@ -58,6 +62,7 @@ try {
 } catch {}
 @{
     dns = $dns
+    dns4_ready = $dns4_ready
     gateway6 = $gateway6
     gateway = $gateway
     local = @(Get-NetIPAddress | ForEach-Object { $_.IPAddress })
@@ -68,6 +73,7 @@ try {
 struct WindowsNetwork {
     #[serde(default)]
     dns: String,
+    dns4_ready: bool,
     gateway: Option<Ipv4Addr>,
     gateway6: Option<String>,
     #[serde(default)]
@@ -81,16 +87,23 @@ impl WindowsNetwork {
             .iter()
             .flat_map(|value| parse_addresses(value))
             .collect();
-        let dns = parse_addresses(&self.dns)
-            .into_iter()
-            .filter(IpAddr::is_ipv4)
-            .collect();
+        let read = DnsRead::from_items(address_tokens(&self.dns).map(|token| {
+            token
+                .parse::<Ipv4Addr>()
+                .map(IpAddr::V4)
+                .map_err(io::Error::other)
+        }));
         let gateway6 = self
             .gateway6
             .as_deref()
             .and_then(|ip| ip.parse::<Ipv6Addr>().ok());
+        let dns4 = if self.dns4_ready {
+            read
+        } else {
+            DnsRead::Unavailable(read.into_parts().0)
+        };
         (
-            dns,
+            [dns4, DnsRead::Unsupported],
             [self.gateway.map(IpAddr::V4), gateway6.map(IpAddr::V6)],
             local,
         )
@@ -230,5 +243,27 @@ impl Monitor {
             .recv()
             .await
             .ok_or_else(|| io::Error::other("IP Helper notification stream stopped"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_windows_dns_peer_is_not_absence_after_self_filter() {
+        let network = WindowsNetwork {
+            dns: "127.0.0.1 malformed".into(),
+            dns4_ready: true,
+            gateway: Some(Ipv4Addr::new(192, 0, 2, 1)),
+            gateway6: None,
+            local: Vec::new(),
+        }
+        .into_network();
+        let selected = crate::infra::network::default_resolver::select_servers(
+            network.0, network.1, &network.2,
+        );
+        assert!(selected.candidates.is_empty());
+        assert_eq!(selected.dns_discovery_incomplete, [true, false]);
     }
 }

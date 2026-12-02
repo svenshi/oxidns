@@ -64,7 +64,7 @@ export const zhCNDocs = {
   dhcp_dns_servers: {
     ip_stack: "按上游服务器地址族过滤：dual（默认）、ipv4 或 ipv6。",
     gateway_fallback:
-      "default：没有发现 DNS 才回退；true：所选响应没有完整答案或查询失败时也回退；false：不回退。",
+      "default：没有发现 DNS 才回退；true：所选响应没有完整答案或查询失败时，也可在剩余查询时间内回退；false：不回退。",
     concurrent: "默认并发查询所有发现的 DNS 地址，最多 32 个。",
     response_selection: "与 forward 的响应选择策略相同；默认 balanced。",
     short_circuit: "成功收到 DNS 响应后停止执行链；默认 false。",

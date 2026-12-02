@@ -3,11 +3,13 @@
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
 use tokio::sync::mpsc::{self, Receiver, Sender};
+
+use super::DnsRead;
 
 type CfRef = *const c_void;
 type Queue = *mut c_void;
@@ -29,6 +31,9 @@ unsafe extern "C" {
     fn CFStringGetTypeID() -> usize;
     fn CFArrayGetTypeID() -> usize;
     fn CFDictionaryGetTypeID() -> usize;
+    fn CFDataGetTypeID() -> usize;
+    fn CFDataGetLength(data: CfRef) -> isize;
+    fn CFDataGetBytePtr(data: CfRef) -> *const u8;
     fn CFDictionaryGetValue(dictionary: CfRef, key: CfRef) -> CfRef;
     fn CFArrayGetCount(array: CfRef) -> isize;
     fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
@@ -51,6 +56,7 @@ unsafe extern "C" {
         context: *mut StoreContext,
     ) -> CfRef;
     fn SCDynamicStoreCopyValue(store: CfRef, key: CfRef) -> CfRef;
+    fn SCError() -> std::ffi::c_int;
     fn SCDynamicStoreSetNotificationKeys(store: CfRef, keys: CfRef, patterns: CfRef) -> u8;
     fn SCDynamicStoreSetDispatchQueue(store: CfRef, queue: Queue) -> u8;
 }
@@ -105,51 +111,126 @@ impl Drop for Cf {
     }
 }
 
-/// IPConfiguration publishes the automatically obtained DHCPv6/RDNSS addresses
-/// to the service's State DNS key. Do not read the merged Global DNS or Setup
-/// DNS: they can reflect a manual override on the interface.
-pub(super) fn ipv6_dns(interface: &str) -> io::Result<Vec<IpAddr>> {
+fn resolver_store() -> io::Result<Cf> {
     let name = Cf::string(c"OxiDNS resolver discovery")?;
     // SAFETY: The name is a live CFString; this read-only session has no
     // callback or context.
-    let store = Cf::new(
+    Cf::new(
         unsafe { SCDynamicStoreCreate(ptr::null(), name.as_ptr(), None, ptr::null_mut()) },
         "could not open resolver dynamic store",
-    )?;
-    let global = store_value(&store, c"State:/Network/Global/IPv6")?;
+    )
+}
+
+fn primary_service(store: &Cf, interface: &str, global_key: &CStr) -> io::Result<String> {
+    let global = store_value(store, global_key)?
+        .ok_or_else(|| io::Error::other("primary network service is not published"))?;
     let published_interface = cf_string_value(dict_value(&global, c"PrimaryInterface")?);
     if published_interface.as_deref() != Some(interface) {
-        return Ok(Vec::new());
+        return Err(io::Error::other(
+            "primary network service disagrees with default route",
+        ));
     }
-    let Some(service) = cf_string_value(dict_value(&global, c"PrimaryService")?) else {
+    cf_string_value(dict_value(&global, c"PrimaryService")?)
+        .filter(|s| !s.is_empty() && !s.contains('/'))
+        .ok_or_else(|| io::Error::other("invalid primary network service"))
+}
+
+pub(super) fn ipv4_dns(interface: &str) -> io::Result<Vec<IpAddr>> {
+    let store = resolver_store()?;
+    let service = primary_service(&store, interface, c"State:/Network/Global/IPv4")?;
+    // Use the same per-service DHCP state and Option_6 as Apple's DHCPInfo API,
+    // rather than ipconfig's ambiguous exit status or the effective DNS list.
+    let key = CString::new(format!("State:/Network/Service/{service}/DHCP"))?;
+    let Some(dhcp) = store_value(&store, &key)? else {
         return Ok(Vec::new());
     };
-    if service.is_empty() || service.contains('/') {
+    let option = dict_value(&dhcp, c"Option_6")?;
+    if option.is_null() {
         return Ok(Vec::new());
     }
+    // SAFETY: The owned DHCP dictionary keeps the borrowed CFData alive.
+    unsafe {
+        if CFGetTypeID(option) != CFDataGetTypeID() {
+            return Err(io::Error::other("DHCP DNS option is not data"));
+        }
+        let length = CFDataGetLength(option);
+        let data = CFDataGetBytePtr(option);
+        if !(1..=4096).contains(&length) || data.is_null() {
+            return Err(io::Error::other("invalid DHCP DNS option length"));
+        }
+        decode_ipv4_option(std::slice::from_raw_parts(data, length as usize))
+    }
+}
+
+fn decode_ipv4_option(bytes: &[u8]) -> io::Result<Vec<IpAddr>> {
+    let addresses = bytes.chunks_exact(4);
+    if bytes.is_empty() || !addresses.remainder().is_empty() {
+        return Err(io::Error::other("invalid DHCP DNS option length"));
+    }
+    Ok(addresses
+        .map(|ip| Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3]).into())
+        .collect())
+}
+
+/// IPConfiguration publishes the automatically obtained DHCPv6/RDNSS addresses
+/// to the service's State DNS key. Do not read the merged Global DNS or Setup
+/// DNS: they can reflect a manual override on the interface.
+pub(super) fn ipv6_dns(interface: &str) -> io::Result<DnsRead> {
+    let store = resolver_store()?;
+    let service = primary_service(&store, interface, c"State:/Network/Global/IPv6")?;
     let key = CString::new(format!("State:/Network/Service/{service}/DNS"))?;
-    let dns = store_value(&store, &key)?;
+    let Some(dns) = store_value(&store, &key)? else {
+        return Ok(DnsRead::Observed(Vec::new()));
+    };
     let servers = dict_value(&dns, c"ServerAddresses")?;
     // SAFETY: The borrowed value remains live while `dns` is held. Check the
     // type before using array accessors, and each index is within its count.
     unsafe {
-        if servers.is_null() || CFGetTypeID(servers) != CFArrayGetTypeID() {
-            return Ok(Vec::new());
+        if servers.is_null() {
+            return Ok(DnsRead::Observed(Vec::new()));
         }
-        Ok((0..CFArrayGetCount(servers))
-            .filter_map(|i| cf_string_value(CFArrayGetValueAtIndex(servers, i)))
-            .filter_map(|value| value.parse().ok().map(IpAddr::V6))
-            .collect())
+        if CFGetTypeID(servers) != CFArrayGetTypeID() {
+            return Err(io::Error::other(
+                "dynamic store DNS servers are not an array",
+            ));
+        }
+        Ok(DnsRead::from_items(
+            (0..CFArrayGetCount(servers)).filter_map(|i| {
+                let row = || -> io::Result<Option<IpAddr>> {
+                    let value = cf_string_value(CFArrayGetValueAtIndex(servers, i))
+                        .ok_or_else(|| io::Error::other("invalid dynamic store DNS server"))?;
+                    // The service list can contain DHCPv4; keep only IPv6.
+                    let address = value
+                        .split('%')
+                        .next()
+                        .unwrap_or_default()
+                        .parse::<IpAddr>()
+                        .map_err(io::Error::other)?;
+                    Ok(address.is_ipv6().then_some(address))
+                };
+                row().transpose()
+            }),
+        ))
     }
 }
 
-fn store_value(store: &Cf, key: &CStr) -> io::Result<Cf> {
+fn store_value(store: &Cf, key: &CStr) -> io::Result<Option<Cf>> {
+    const SC_STATUS_NO_KEY: std::ffi::c_int = 1004;
     let key = Cf::string(key)?;
     // SAFETY: The store and key are live. CopyValue returns an owned CF object.
-    Cf::new(
-        unsafe { SCDynamicStoreCopyValue(store.as_ptr(), key.as_ptr()) },
-        "resolver dynamic store key not available",
-    )
+    let value = unsafe { SCDynamicStoreCopyValue(store.as_ptr(), key.as_ptr()) };
+    if let Some(value) = NonNull::new(value.cast_mut()) {
+        return Ok(Some(Cf(value)));
+    }
+    // SAFETY: Read SystemConfiguration's last error immediately on this thread.
+    let code = unsafe { SCError() };
+    if code == SC_STATUS_NO_KEY {
+        Ok(None)
+    } else {
+        Err(io::Error::other(format!(
+            "could not read resolver dynamic store (SCError: {code})"
+        )))
+    }
 }
 
 fn dict_value(dict: &Cf, key: &CStr) -> io::Result<CfRef> {
@@ -276,5 +357,23 @@ impl Monitor {
             .recv()
             .await
             .ok_or_else(|| io::Error::other("dynamic store notification stream stopped"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_only_complete_dhcpv4_address_octets() {
+        assert_eq!(
+            decode_ipv4_option(&[192, 0, 2, 53, 198, 51, 100, 53]).unwrap(),
+            [
+                "192.0.2.53".parse::<IpAddr>().unwrap(),
+                "198.51.100.53".parse().unwrap()
+            ],
+        );
+        assert!(decode_ipv4_option(&[]).is_err());
+        assert!(decode_ipv4_option(&[192, 0, 2, 53, 198]).is_err());
     }
 }

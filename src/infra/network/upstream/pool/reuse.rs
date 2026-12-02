@@ -761,6 +761,25 @@ mod tests {
         assert_eq!(second.close_calls(), 1);
     }
 
+    #[test]
+    fn test_drop_closes_every_idle_connection_even_with_external_refs() {
+        let old_pool = make_pool(0, 2, 10, MockBuilder::new(vec![]));
+        let new_pool = make_pool(0, 1, 10, MockBuilder::new(vec![]));
+        let first = Arc::new(MockConnection::new(true, 0, 0));
+        let second = Arc::new(MockConnection::new(true, 0, 0));
+        let current = Arc::new(MockConnection::new(true, 0, 0));
+        for connection in [&first, &second] {
+            old_pool.connections.push(connection.clone()).unwrap();
+        }
+        new_pool.connections.push(current.clone()).unwrap();
+
+        drop(old_pool);
+        assert_eq!(first.close_calls(), 1);
+        assert_eq!(second.close_calls(), 1);
+        assert!(current.available());
+        assert_eq!(current.close_calls(), 0);
+    }
+
     #[tokio::test]
     async fn test_get_reuses_available_connection_from_queue() {
         let pool = make_pool(0, 2, 10, MockBuilder::new(vec![]));
