@@ -217,6 +217,40 @@ fn networkd_ipv6_dns(output: &str, ifindex: u32) -> Vec<IpAddr> {
         .collect()
 }
 
+pub(crate) struct Monitor {
+    _child: Child,
+    events: Lines<BufReader<ChildStdout>>,
+}
+
+impl Monitor {
+    pub(crate) fn new() -> io::Result<Self> {
+        let mut child = super::command("ip")
+            .args(["-o", "monitor", "link", "address", "route"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("missing ip monitor output"))?;
+        Ok(Self {
+            _child: child,
+            events: BufReader::new(stdout).lines(),
+        })
+    }
+
+    pub(crate) async fn changed(&mut self) -> io::Result<()> {
+        if self.events.next_line().await?.is_some() {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "ip monitor stopped",
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,39 +285,5 @@ mod tests {
             networkd_dns("DNS=192.0.2.1 fd00::53"),
             parse_addresses("192.0.2.1")
         );
-    }
-}
-
-pub(crate) struct Monitor {
-    _child: Child,
-    events: Lines<BufReader<ChildStdout>>,
-}
-
-impl Monitor {
-    pub(crate) fn new() -> io::Result<Self> {
-        let mut child = super::command("ip")
-            .args(["-o", "monitor", "link", "address", "route"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("missing ip monitor output"))?;
-        Ok(Self {
-            _child: child,
-            events: BufReader::new(stdout).lines(),
-        })
-    }
-
-    pub(crate) async fn changed(&mut self) -> io::Result<()> {
-        if self.events.next_line().await?.is_some() {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "ip monitor stopped",
-            ))
-        }
     }
 }
