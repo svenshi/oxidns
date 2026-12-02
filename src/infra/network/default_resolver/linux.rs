@@ -2,167 +2,83 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::process::Stdio;
+use std::net::{IpAddr, Ipv6Addr};
 
-use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdout};
+#[path = "linux_netlink.rs"]
+mod netlink;
+pub(crate) use netlink::Monitor;
 
 use super::{Network, output, parse_addresses};
 
-#[derive(Deserialize)]
-struct Route {
-    dev: Option<String>,
-    gateway: Option<IpAddr>,
-    #[serde(default)]
-    metric: u32,
-    #[serde(default)]
-    flags: Vec<String>,
-    #[serde(rename = "type")]
-    route_type: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Interface {
-    ifindex: u32,
-    ifname: String,
-    #[serde(default)]
-    addr_info: Vec<Address>,
-}
-
-#[derive(Deserialize)]
-struct Address {
-    local: IpAddr,
-}
-
 pub(super) async fn discover() -> io::Result<Network> {
-    let (ifaces, route4, route6) = tokio::join!(
-        output("ip", &["-j", "addr", "show"]),
-        default_route("-4"),
-        default_route("-6"),
+    let (local, route4, route6) = tokio::join!(
+        netlink::local_addresses(),
+        netlink::default_route(libc::AF_INET as u8),
+        netlink::default_route(libc::AF_INET6 as u8),
     );
-    let interfaces: Vec<Interface> = serde_json::from_str(&ifaces?)?;
-    let (v4, v6) = tokio::join!(
-        discover_v4(&interfaces, route4.as_ref()),
-        discover_v6(&interfaces, route6.as_ref()),
-    );
-    let (mut dns, gateway) = v4;
+    let local = local?;
+    let route4 = route4.unwrap_or_else(|error| {
+        tracing::debug!(%error, "IPv4 default route discovery failed");
+        None
+    });
+    let route6 = route6.unwrap_or_else(|error| {
+        tracing::debug!(%error, "IPv6 default route discovery failed");
+        None
+    });
+    let (mut dns, v6) = tokio::join!(discover_v4(route4.as_ref()), discover_v6(route6.as_ref()));
     dns.extend(v6);
-    let local = interfaces
-        .iter()
-        .flat_map(|iface| iface.addr_info.iter().map(|addr| addr.local))
-        .collect();
-    Ok((dns, gateway, local))
+    let gateways = [
+        route4.and_then(|r| r.gateway),
+        route6.and_then(|r| r.gateway),
+    ];
+    Ok((dns, gateways, local))
 }
 
-async fn default_route(family: &str) -> Option<Route> {
-    let text = output("ip", &["-j", family, "route", "show", "default"])
-        .await
-        .ok()?;
-    // IPv6 gateways are intentionally not consumed, so parse just the
-    // selected route's interface and ignore its gateway if not IPv4.
-    let routes: Vec<Route> = serde_json::from_str(&text).ok()?;
-    routes
-        .into_iter()
-        .filter(|route| {
-            route.dev.is_some()
-                && route
-                    .route_type
-                    .as_deref()
-                    .is_none_or(|kind| kind == "unicast")
-                && !route.flags.iter().any(|flag| flag == "linkdown")
-        })
-        .min_by_key(|route| route.metric)
-}
-
-fn find_interface<'a>(interfaces: &'a [Interface], route: &Route) -> Option<&'a Interface> {
-    interfaces
-        .iter()
-        .find(|iface| Some(iface.ifname.as_str()) == route.dev.as_deref())
-}
-
-async fn discover_v4(
-    interfaces: &[Interface],
-    route: Option<&Route>,
-) -> (Vec<IpAddr>, Option<Ipv4Addr>) {
+async fn discover_v4(route: Option<&netlink::Route>) -> Vec<IpAddr> {
     let Some(route) = route else {
-        return Default::default();
-    };
-    let Some(interface) = find_interface(interfaces, route) else {
-        return Default::default();
+        return Vec::new();
     };
     // Retain the original DHCPv4 behavior, not effective IP4.DNS.
-    let lease_path = format!("/run/systemd/netif/leases/{}", interface.ifindex);
-    let nm_args = ["-g", "DHCP4.OPTION", "device", "show", &interface.ifname];
+    let lease_path = format!("/run/systemd/netif/leases/{}", route.ifindex);
     let (nm, networkd) = tokio::join!(
-        output("nmcli", &nm_args),
+        nm_lease(route.ifindex, "DHCP4.OPTION", "domain_name_servers"),
         tokio::fs::read_to_string(lease_path),
     );
-    let mut dns = nm
-        .map(|text| nm_option(&text, "domain_name_servers"))
-        .unwrap_or_default();
+    let mut dns = nm;
     dns.retain(IpAddr::is_ipv4);
     if dns.is_empty()
         && let Ok(lease) = networkd
     {
         dns = networkd_dns(&lease);
     }
-    (
-        dns,
-        route.gateway.and_then(|ip| match ip {
-            IpAddr::V4(ip) => Some(ip),
-            IpAddr::V6(_) => None,
-        }),
-    )
+    dns
 }
 
-async fn discover_v6(interfaces: &[Interface], route: Option<&Route>) -> Vec<IpAddr> {
+async fn discover_v6(route: Option<&netlink::Route>) -> Vec<IpAddr> {
     let Some(route) = route else {
         return Vec::new();
     };
-    let Some(interface) = find_interface(interfaces, route) else {
-        return Vec::new();
-    };
-    let index = interface.ifindex.to_string();
-    let nm_lease = [
-        "-e",
-        "no",
-        "-g",
-        "DHCP6.OPTION",
-        "device",
-        "show",
-        &interface.ifname,
-    ];
-    let nm_visible = [
-        "-e",
-        "no",
-        "-g",
-        "IP6.DNS",
-        "device",
-        "show",
-        &interface.ifname,
-    ];
+    let index = route.ifindex.to_string();
     let networkctl = ["--json=short", "status", &index];
-    let (lease, visible, networkd) = tokio::join!(
-        output("nmcli", &nm_lease),
-        output("nmcli", &nm_visible),
+    let (mut dns, networkd) = tokio::join!(
+        nm_lease(route.ifindex, "DHCP6.OPTION", "dhcp6_name_servers"),
         output("networkctl", &networkctl),
     );
-    let mut dns = lease
-        .map(|text| nm_option(&text, "dhcp6_name_servers"))
-        .unwrap_or_default();
     if let Ok(text) = networkd {
-        dns.extend(networkd_ipv6_dns(&text, interface.ifindex));
-    }
-    // NetworkManager does not expose RDNSS as a DHCP option. Its per-link
-    // IPv6 list can expose RDNSS (and visible nonlocal IPv6 configuration).
-    // Never consult global resolv.conf, and never label this list DHCP.
-    if let Ok(text) = visible {
-        dns.extend(parse_addresses(&text));
+        dns.extend(networkd_ipv6_dns(&text, route.ifindex));
     }
     dns.retain(IpAddr::is_ipv6);
     dns
+}
+
+async fn nm_lease(ifindex: u32, field: &str, option: &str) -> Vec<IpAddr> {
+    let Some(name) = netlink::interface_name(ifindex).filter(|name| !name.starts_with('-')) else {
+        return Vec::new();
+    };
+    output("nmcli", &["-e", "no", "-g", field, "device", "show", &name])
+        .await
+        .map(|text| nm_option(&text, option))
+        .unwrap_or_default()
 }
 
 fn nm_option(options: &str, name: &str) -> Vec<IpAddr> {
@@ -215,40 +131,6 @@ fn networkd_ipv6_dns(output: &str, ifindex: u32) -> Vec<IpAddr> {
             Some(Ipv6Addr::from(bytes).into())
         })
         .collect()
-}
-
-pub(crate) struct Monitor {
-    _child: Child,
-    events: Lines<BufReader<ChildStdout>>,
-}
-
-impl Monitor {
-    pub(crate) fn new() -> io::Result<Self> {
-        let mut child = super::command("ip")
-            .args(["-o", "monitor", "link", "address", "route"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("missing ip monitor output"))?;
-        Ok(Self {
-            _child: child,
-            events: BufReader::new(stdout).lines(),
-        })
-    }
-
-    pub(crate) async fn changed(&mut self) -> io::Result<()> {
-        if self.events.next_line().await?.is_some() {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "ip monitor stopped",
-            ))
-        }
-    }
 }
 
 #[cfg(test)]

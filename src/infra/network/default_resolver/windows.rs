@@ -42,9 +42,8 @@ if ($adapter -and $interfaces[$route.InterfaceIndex].Dhcp -eq 'Enabled') {
     $lease = Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $guid) -ErrorAction SilentlyContinue
     $dns = [string]$lease.DhcpNameServer
 }
-# The IPv6 client setting is per-family and may include non-local manual DNS.
-# It cannot reveal an IPv6 automatic list hidden by an IPv6 override.
-$dns6 = @()
+# A configured DNS list does not distinguish DHCPv6/RA from a manual override.
+$gateway6 = $null
 try {
     $interfaces6 = @{}
     Get-NetIPInterface -AddressFamily IPv6 | Where-Object ConnectionState -eq Connected |
@@ -54,13 +53,12 @@ try {
         Sort-Object { [long]$_.RouteMetric + $interfaces6[$_.InterfaceIndex].InterfaceMetric } |
         Select-Object -First 1
     if ($route6) {
-        $dns6 = @(Get-DnsClientServerAddress -InterfaceIndex $route6.InterfaceIndex -AddressFamily IPv6 |
-            ForEach-Object { $_.ServerAddresses })
+        $gateway6 = $route6.NextHop
     }
 } catch {}
 @{
     dns = $dns
-    dns6 = $dns6
+    gateway6 = $gateway6
     gateway = $gateway
     local = @(Get-NetIPAddress | ForEach-Object { $_.IPAddress })
 } | ConvertTo-Json -Compress
@@ -71,8 +69,7 @@ struct WindowsNetwork {
     #[serde(default)]
     dns: String,
     gateway: Option<Ipv4Addr>,
-    #[serde(default)]
-    dns6: Vec<String>,
+    gateway6: Option<String>,
     #[serde(default)]
     local: Vec<String>,
 }
@@ -84,40 +81,20 @@ impl WindowsNetwork {
             .iter()
             .flat_map(|value| parse_addresses(value))
             .collect();
-        let mut dns: Vec<IpAddr> = parse_addresses(&self.dns)
+        let dns = parse_addresses(&self.dns)
             .into_iter()
             .filter(IpAddr::is_ipv4)
             .collect();
-        let ipv6 = self.dns6.iter().filter_map(|value| windows_ipv6(value));
-        // A local endpoint can be an IPv6 override of the automatic list.
-        // No API used here can reconstruct that list, so fail closed for IPv6.
-        if !ipv6.clone().any(|ip| {
-            ip.is_loopback()
-                || ip
-                    .to_ipv4_mapped()
-                    .is_some_and(|ip| ip.is_loopback() || local.contains(&IpAddr::V4(ip)))
-                || local.contains(&IpAddr::V6(ip))
-        }) {
-            dns.extend(
-                ipv6.filter(|ip| !windows_discovery_placeholder(*ip))
-                    .map(IpAddr::V6),
-            );
-        }
-        (dns, self.gateway, local)
+        let gateway6 = self
+            .gateway6
+            .as_deref()
+            .and_then(|ip| ip.parse::<Ipv6Addr>().ok());
+        (
+            dns,
+            [self.gateway.map(IpAddr::V4), gateway6.map(IpAddr::V6)],
+            local,
+        )
     }
-}
-
-fn windows_ipv6(value: &str) -> Option<Ipv6Addr> {
-    // A scoped link-local server will be rejected by shared selection.
-    if let Some((address, _)) = value.split_once('%') {
-        let ip: Ipv6Addr = address.parse().ok()?;
-        return (ip.is_unicast_link_local() || ip.is_loopback()).then_some(ip);
-    }
-    value.parse().ok()
-}
-
-fn windows_discovery_placeholder(ip: Ipv6Addr) -> bool {
-    matches!(ip.segments(), [0xFEC0, 0, 0, 0xFFFF, 0, 0, 0, 1..=3])
 }
 
 pub(super) async fn discover() -> io::Result<Network> {

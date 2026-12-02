@@ -4,7 +4,7 @@
 //! Discover DNS servers on the host's default IPv4 and IPv6 networks.
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::time::Duration;
 
@@ -23,20 +23,20 @@ pub(crate) const fn is_supported() -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-type Network = (Vec<IpAddr>, Option<Ipv4Addr>, Vec<IpAddr>);
+type Network = (Vec<IpAddr>, [Option<IpAddr>; 2], Vec<IpAddr>);
 
 #[derive(Default)]
 pub(crate) struct ResolverAddresses {
     pub(crate) candidates: Vec<IpAddr>,
-    pub(crate) ipv4_gateway: Option<Ipv4Addr>,
+    pub(crate) gateways: [Option<IpAddr>; 2],
 }
 
 async fn discover() -> io::Result<ResolverAddresses> {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
-        let (dns, gateway, local) =
+        let (dns, gateways, local) =
             tokio::time::timeout(2 * COMMAND_TIMEOUT, platform::discover()).await??;
-        Ok(select_servers(dns, gateway, &local))
+        Ok(select_servers(dns, gateways, &local))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     Err(io::Error::new(
@@ -108,7 +108,7 @@ impl DefaultResolver {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn select_servers(
     dns: Vec<IpAddr>,
-    gateway: Option<Ipv4Addr>,
+    gateways: [Option<IpAddr>; 2],
     local: &[IpAddr],
 ) -> ResolverAddresses {
     let usable = |ip: &IpAddr| {
@@ -140,7 +140,7 @@ fn select_servers(
     }
     ResolverAddresses {
         candidates,
-        ipv4_gateway: gateway.filter(|ip| usable(&IpAddr::V4(*ip))),
+        gateways: gateways.map(|gateway| gateway.filter(usable)),
     }
 }
 
@@ -199,10 +199,13 @@ mod tests {
         );
         let found = select_servers(
             entries,
-            Some(Ipv4Addr::LOCALHOST),
+            [
+                Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+                Some("fe80::1".parse().unwrap()),
+            ],
             &parse_addresses("fd00::1 192.168.1.1"),
         );
         assert_eq!(found.candidates, parse_addresses("fd00::53"));
-        assert_eq!(found.ipv4_gateway, None);
+        assert_eq!(found.gateways, [None, None]);
     }
 }

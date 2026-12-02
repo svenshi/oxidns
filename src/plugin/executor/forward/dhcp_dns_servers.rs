@@ -121,16 +121,22 @@ impl TransportGeneration {
                 family.push(upstream);
             }
         }
-        if generation.ipv4.is_empty()
-            && let Some(gateway) = addresses.ipv4_gateway
-            && let Some(upstream) = build(gateway.into())
+        // Family-specific modes retain their own fallbacks. Dual mode
+        // considers the default gateways only if neither family supplied DNS.
+        let dual_needs_fallback = generation.dual.is_empty();
+        for (family, gateway) in [&mut generation.ipv4, &mut generation.ipv6]
+            .into_iter()
+            .zip(addresses.gateways)
         {
-            // The IPv4-only view retains the gateway fallback. The dual
-            // view only guesses a gateway if neither family has a resolver.
-            if generation.dual.is_empty() {
-                generation.dual.push(upstream.clone());
+            if family.is_empty()
+                && let Some(gateway) = gateway
+                && let Some(upstream) = build(gateway)
+            {
+                if dual_needs_fallback {
+                    generation.dual.push(upstream.clone());
+                }
+                family.push(upstream);
             }
-            generation.ipv4.push(upstream);
         }
         generation
     }
@@ -352,11 +358,11 @@ mod tests {
         }
     }
 
-    fn generation(candidates: &[&str], gateway: Option<&str>) -> TransportGeneration {
+    fn generation(candidates: &[&str], gateways: [Option<&str>; 2]) -> TransportGeneration {
         TransportGeneration::from_addresses(
             &ResolverAddresses {
                 candidates: candidates.iter().map(|ip| ip.parse().unwrap()).collect(),
-                ipv4_gateway: gateway.map(|ip| ip.parse().unwrap()),
+                gateways: gateways.map(|gateway| gateway.map(|ip| ip.parse().unwrap())),
             },
             |ip| {
                 let info = ConnectionInfo::with_addr(&SocketAddr::new(ip, 53).to_string()).unwrap();
@@ -394,7 +400,10 @@ mod tests {
 
     #[test]
     fn default_resolver_dual_uses_only_discovered_resolvers_when_present() {
-        let mixed = generation(&["192.0.2.53", "fd00::53"], Some("192.0.2.1"));
+        let mixed = generation(
+            &["192.0.2.53", "fd00::53"],
+            [Some("192.0.2.1"), Some("fd00::1")],
+        );
         assert_eq!(
             ips(&mixed, IpStack::Dual),
             parse(&["192.0.2.53", "fd00::53"])
@@ -406,14 +415,20 @@ mod tests {
 
     #[test]
     fn default_resolver_gateway_never_mixes_with_ipv6_in_dual_mode() {
-        let v6 = generation(&["fd00::53"], Some("192.0.2.1"));
+        let v6 = generation(&["fd00::53"], [Some("192.0.2.1"), Some("fd00::1")]);
         assert_eq!(ips(&v6, IpStack::Dual), parse(&["fd00::53"]));
         assert_eq!(ips(&v6, IpStack::Ipv4), parse(&["192.0.2.1"]));
         assert_eq!(ips(&v6, IpStack::Ipv6), parse(&["fd00::53"]));
-        let gateway = generation(&[], Some("192.0.2.1"));
-        assert_eq!(ips(&gateway, IpStack::Dual), parse(&["192.0.2.1"]));
-        assert!(ips(&gateway, IpStack::Ipv6).is_empty());
-        let none = generation(&[], None);
+        let gateway = generation(&[], [Some("192.0.2.1"), Some("fd00::1")]);
+        assert_eq!(
+            ips(&gateway, IpStack::Dual),
+            parse(&["192.0.2.1", "fd00::1"])
+        );
+        assert_eq!(ips(&gateway, IpStack::Ipv6), parse(&["fd00::1"]));
+        let v4 = generation(&["192.0.2.53"], [None, Some("fd00::1")]);
+        assert_eq!(ips(&v4, IpStack::Dual), parse(&["192.0.2.53"]));
+        assert_eq!(ips(&v4, IpStack::Ipv6), parse(&["fd00::1"]));
+        let none = generation(&[], [None, None]);
         assert!(ips(&none, IpStack::Dual).is_empty());
     }
 }

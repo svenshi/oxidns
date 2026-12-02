@@ -14,7 +14,14 @@ pub(super) async fn discover() -> io::Result<Network> {
     );
     let route4 = route4.unwrap_or_default();
     let route6 = route6.unwrap_or_default();
-    let gateway = field(&route4, "gateway:").and_then(|value| value.parse().ok());
+    let gateways = [
+        field(&route4, "gateway:")
+            .and_then(|value| value.parse().ok())
+            .filter(IpAddr::is_ipv4),
+        field(&route6, "gateway:")
+            .and_then(|value| value.parse().ok())
+            .filter(IpAddr::is_ipv6),
+    ];
     let (dns4, dns6) = tokio::join!(
         async {
             let Some(interface) = route_interface(&route4) else {
@@ -47,7 +54,7 @@ pub(super) async fn discover() -> io::Result<Network> {
     );
     Ok((
         dns4.into_iter().chain(dns6).collect(),
-        gateway,
+        gateways,
         local_addresses(&local?),
     ))
 }

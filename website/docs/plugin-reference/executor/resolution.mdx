@@ -345,7 +345,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
     short_circuit: true
 ```
 
-- `ip_stack`：`dual`（默认）合并两族；`ipv4` 或 `ipv6` 只使用对应地址族的 DNS **服务器**，不限制 A / AAAA 查询。IPv4 模式没有可用 IPv4 DNS 时尝试 IPv4 默认网关；双栈只有两族都无可用 DNS 才尝试该网关。IPv6 不猜网关。
+- `ip_stack`：`dual`（默认）合并两族；`ipv4` 或 `ipv6` 只使用对应地址族的 DNS **服务器**，不限制 A / AAAA 查询。单栈只在该族没有可用 DNS 时尝试同族默认网关；双栈只有两族都无可用 DNS 才尝试网关。IPv6 网关只有在地址不需要接口作用域时才可尝试；不会猜 `fe80::/10` 网关。
 - `concurrent`：省略时并发查询所有发现的地址（最多 32 个）；设为 `1` 时只查询按发现顺序的第一个地址。
 - `response_selection`：与 [`forward`](#forward) 使用同样的响应选择策略，默认 `balanced`。
 - `short_circuit`：成功收到响应后是否停止执行链，默认 `false`。
@@ -353,7 +353,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 
 首个查询时探测地址，在收到支持的网络变更通知后重新探测。发现的地址通过普通 DNS 直连；DHCP 可以下发公网地址，所以这不是「只问局域网」的保证。不要让本地域名共用跨网络答案缓存。必须确保本地域名不出网时，请显式配置可信的局域网 DNS。
 
-运行平台：Linux（需要 iproute2；NetworkManager 读取 DHCP 选项和默认接口上可见的 IPv6 DNS，systemd-networkd 可提供 DHCPv6 / RA 的 DNS）、macOS（读取默认 IPv6 接口对应网络服务的动态 DNS 状态）和 Windows（读取默认 IPv6 接口上可见的 DNS）。Windows 和 Linux 的可见 IPv6 列表可能包括非本机的手动 DNS；若系统没有公开已被覆盖的 IPv6 设置，不猜测底层 DNS。仅改变 DNS 的事件不一定触发重新发现。官方 BusyBox 镜像没有 iproute2，请使用静态 `forward` 或提供所需工具。
+运行平台：Linux 直接向内核读取默认路由、本机地址和变更通知，不需要 iproute2；若系统使用 NetworkManager 或 systemd-networkd，可读取其公开的 DHCPv6 选项或带来源的 RA DNS。macOS 读取默认 IPv6 网络服务的动态 DHCPv6／RA 状态。Windows 目前没有采用能区分 DHCPv6／RA 与手动配置的读取接口，因此 IPv6 只用合格的默认网关回退。插件不读取网卡当前生效的 IPv6 DNS 列表。仅 DNS 变化不一定触发重新发现。
 
 从实验分支迁移：把 `type: forward` 改成 `type: dhcp_dns_servers`，删除 `args.default_resolver`，保留插件的 `tag` 和其他选项。
 
