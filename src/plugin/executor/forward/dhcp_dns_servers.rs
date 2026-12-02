@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Forward to automatically discovered DNS on the default network.
-//! Each configured executor owns its discovery task and upstream snapshot.
+//! YAML `args` selects the address family, gateway fallback, and forwarding
+//! options. Uses platform discovery on Linux, macOS, and Windows and the shared
+//! upstream pools. Each instance starts its worker at init and stops it at
+//! destroy. Queries read the current snapshot without waiting for discovery and
+//! fail fast if it is absent.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};

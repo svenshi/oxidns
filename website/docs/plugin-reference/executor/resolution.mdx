@@ -362,7 +362,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 
 插件初始化时启动后台发现。尚未取得有效快照时查询立即返回错误，不等待系统命令。收到网络变更后会让旧快照失效；后台定期补查，并在发现或监听失败后退避重试。发现的地址通过普通 DNS 直连；DHCP 可以下发公网地址，所以这不是「只问局域网」的保证。不要让本地域名共用跨网络答案缓存。必须确保本地域名不出网时，请显式配置可信的局域网 DNS。
 
-运行平台：Linux 直接向内核读取默认路由、本机地址和变更通知，不需要 iproute2；若系统使用 NetworkManager 或 systemd-networkd，可读取其公开的 DHCPv6 选项或带来源的 RA DNS。macOS 读取默认 IPv6 网络服务的动态 DHCPv6／RA 状态。Windows 目前没有采用能区分 DHCPv6／RA 与手动配置的读取接口，因此 IPv6 只用合格的默认网关回退。插件不读取网卡当前生效的 IPv6 DNS 列表。仅 DNS 变化不一定触发系统通知，由定期刷新补查。
+运行平台：Linux 直接向内核读取主路由表中的普通默认路由、本机地址和变更通知，不需要 iproute2。不支持策略路由或多路径默认路由。NetworkManager 路径读取 DHCPv6 选项，不单独获取仅由 RA 通告的 DNS（RDNSS）；systemd-networkd 路径可读取标明来源的 DHCPv6 和 RA DNS。macOS 读取默认 IPv6 网络服务的动态 DHCPv6／RA 状态。Windows 目前没有采用能区分 DHCPv6／RA 与手动配置的读取接口，因此 IPv6 只用合格的默认网关回退。插件不读取网卡当前生效的 IPv6 DNS 列表。仅 DNS 变化不一定触发系统通知，由定期刷新补查。
 
 ---
 
