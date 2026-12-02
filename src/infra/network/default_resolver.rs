@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Discover IPv4 DNS servers advertised on the host's default network.
+//! Discover DNS servers on the host's default IPv4 and IPv6 networks.
 
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::time::Duration;
 
@@ -23,9 +23,15 @@ pub(crate) const fn is_supported() -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-type Network = (Vec<Ipv4Addr>, Option<Ipv4Addr>, Vec<Ipv4Addr>);
+type Network = (Vec<IpAddr>, Option<Ipv4Addr>, Vec<IpAddr>);
 
-async fn discover() -> io::Result<Vec<Ipv4Addr>> {
+#[derive(Default)]
+pub(crate) struct ResolverAddresses {
+    pub(crate) candidates: Vec<IpAddr>,
+    pub(crate) ipv4_gateway: Option<Ipv4Addr>,
+}
+
+async fn discover() -> io::Result<ResolverAddresses> {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         let (dns, gateway, local) =
@@ -62,21 +68,21 @@ impl Monitor {
 /// The shared list of system-discovered DNS addresses, independent of
 /// forwarding.
 pub(crate) struct DefaultResolver {
-    addresses: Vec<Ipv4Addr>,
+    addresses: ResolverAddresses,
     monitor: Monitor,
 }
 
 impl DefaultResolver {
     pub(crate) fn new() -> io::Result<Self> {
         Ok(Self {
-            addresses: Vec::new(),
+            addresses: ResolverAddresses::default(),
             monitor: Monitor::new()?,
         })
     }
 
     /// Cache the first complete observation. A newer event supersedes any read
     /// that was still in progress when it arrived.
-    pub(crate) async fn refresh(&mut self) -> io::Result<&[Ipv4Addr]> {
+    pub(crate) async fn refresh(&mut self) -> io::Result<&ResolverAddresses> {
         loop {
             tokio::select! {
                 biased;
@@ -84,7 +90,7 @@ impl DefaultResolver {
                 result = discover() => {
                     self.addresses = result.unwrap_or_else(|error| {
                         tracing::debug!(%error, "Default DNS discovery failed");
-                        Vec::new()
+                        ResolverAddresses::default()
                     });
                     return Ok(&self.addresses);
                 }
@@ -94,40 +100,54 @@ impl DefaultResolver {
 
     pub(crate) async fn changed(&mut self) -> io::Result<()> {
         self.monitor.changed().await?;
-        self.addresses.clear();
+        self.addresses = ResolverAddresses::default();
         Ok(())
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn select_servers(
-    dns: Vec<Ipv4Addr>,
+    dns: Vec<IpAddr>,
     gateway: Option<Ipv4Addr>,
-    local: &[Ipv4Addr],
-) -> Vec<Ipv4Addr> {
-    let usable = |ip: &Ipv4Addr| {
-        ip.octets()[0] != 0
-            && !ip.is_loopback()
-            && !ip.is_multicast()
-            && !ip.is_broadcast()
-            && !local.contains(ip)
+    local: &[IpAddr],
+) -> ResolverAddresses {
+    let usable = |ip: &IpAddr| {
+        !local.contains(ip)
+            && match ip {
+                IpAddr::V4(ip) => {
+                    ip.octets()[0] != 0
+                        && !ip.is_loopback()
+                        && !ip.is_multicast()
+                        && !ip.is_broadcast()
+                }
+                IpAddr::V6(ip) => {
+                    !ip.is_unspecified()
+                && !ip.is_loopback()
+                && !ip.is_multicast()
+                // Scoped resolvers cannot be represented by an unscoped upstream.
+                && !ip.is_unicast_link_local()
+                && ip.to_ipv4_mapped().is_none()
+                // Ignore deprecated site-local placeholders returned by some hosts.
+                && ip.segments()[0] & 0xffc0 != 0xfec0
+                }
+            }
     };
-    let mut servers = Vec::new();
+    let mut candidates = Vec::new();
     for ip in dns.into_iter().filter(usable) {
-        if !servers.contains(&ip) {
-            servers.push(ip);
+        if !candidates.contains(&ip) {
+            candidates.push(ip);
         }
     }
-    if servers.is_empty() {
-        servers.extend(gateway.filter(usable));
+    ResolverAddresses {
+        candidates,
+        ipv4_gateway: gateway.filter(|ip| usable(&IpAddr::V4(*ip))),
     }
-    servers
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn parse_addresses(value: &str) -> Vec<Ipv4Addr> {
+fn parse_addresses(value: &str) -> Vec<IpAddr> {
     value
-        .split(|c: char| c.is_ascii_whitespace() || matches!(c, ',' | ';' | '{' | '}'))
+        .split(|c: char| c.is_ascii_whitespace() || matches!(c, ',' | ';' | '{' | '}' | '|'))
         .filter_map(|part| part.parse().ok())
         .collect()
 }
@@ -167,3 +187,22 @@ mod platform;
 #[cfg(windows)]
 #[path = "default_resolver/windows.rs"]
 mod platform;
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_self_and_unusable_resolvers_without_losing_ula() {
+        let entries = parse_addresses(
+            "127.0.0.1 ::1 :: ::ffff:127.0.0.1 ff02::1 fe80::1 fe80::2%eth0 fec0:0:0:ffff::1 fd00::1 fd00::53 192.168.1.1 fd00::53",
+        );
+        let found = select_servers(
+            entries,
+            Some(Ipv4Addr::LOCALHOST),
+            &parse_addresses("fd00::1 192.168.1.1"),
+        );
+        assert_eq!(found.candidates, parse_addresses("fd00::53"));
+        assert_eq!(found.ipv4_gateway, None);
+    }
+}

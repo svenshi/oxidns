@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
 
 use arc_swap::ArcSwapOption;
@@ -20,7 +21,7 @@ use crate::config::types::PluginConfig;
 use crate::core::context::DnsContext;
 use crate::core::response::ResponseDisposition;
 use crate::infra::error::{DnsError, Result};
-use crate::infra::network::default_resolver::DefaultResolver;
+use crate::infra::network::default_resolver::{DefaultResolver, ResolverAddresses};
 use crate::infra::network::upstream::{ConnectionInfo, Upstream, UpstreamBuilder};
 use crate::infra::observability::metrics::{register_metric_source, unregister_metric_source};
 use crate::plugin::executor::{ExecStep, Executor};
@@ -30,9 +31,19 @@ use crate::proto::Message;
 
 const PLUGIN_TYPE: &str = "dhcp_dns_servers";
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum IpStack {
+    #[default]
+    Dual,
+    Ipv4,
+    Ipv6,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct DhcpDnsServersConfig {
+    ip_stack: IpStack,
     concurrent: Option<usize>,
     response_selection: ResponseSelectionMode,
     short_circuit: bool,
@@ -68,8 +79,69 @@ impl PluginFactory for DhcpDnsServersFactory {
 
 #[derive(Debug, Default)]
 struct TransportGeneration {
-    upstreams: Vec<Arc<dyn Upstream>>,
+    dual: Vec<Arc<dyn Upstream>>,
+    ipv4: Vec<Arc<dyn Upstream>>,
+    ipv6: Vec<Arc<dyn Upstream>>,
     invalidated: CancellationToken,
+}
+
+impl TransportGeneration {
+    fn build(addresses: &ResolverAddresses) -> Self {
+        Self::from_addresses(addresses, |ip| {
+            let target = SocketAddr::new(ip, 53).to_string();
+            match ConnectionInfo::with_addr(&target).and_then(UpstreamBuilder::with_connection_info)
+            {
+                Ok(upstream) => Some(Arc::from(upstream)),
+                Err(error) => {
+                    warn!(%error, "Could not build discovered DNS upstream");
+                    None
+                }
+            }
+        })
+    }
+
+    fn from_addresses(
+        addresses: &ResolverAddresses,
+        mut build: impl FnMut(IpAddr) -> Option<Arc<dyn Upstream>>,
+    ) -> Self {
+        let mut generation = Self::default();
+        for &ip in &addresses.candidates {
+            let family = if ip.is_ipv4() {
+                &mut generation.ipv4
+            } else {
+                &mut generation.ipv6
+            };
+            if family.len() == MAX_CONCURRENT_QUERIES {
+                continue;
+            }
+            if let Some(upstream) = build(ip) {
+                if generation.dual.len() < MAX_CONCURRENT_QUERIES {
+                    generation.dual.push(upstream.clone());
+                }
+                family.push(upstream);
+            }
+        }
+        if generation.ipv4.is_empty()
+            && let Some(gateway) = addresses.ipv4_gateway
+            && let Some(upstream) = build(gateway.into())
+        {
+            // The IPv4-only view retains the gateway fallback. The dual
+            // view only guesses a gateway if neither family has a resolver.
+            if generation.dual.is_empty() {
+                generation.dual.push(upstream.clone());
+            }
+            generation.ipv4.push(upstream);
+        }
+        generation
+    }
+
+    fn upstreams(&self, stack: IpStack) -> &[Arc<dyn Upstream>] {
+        match stack {
+            IpStack::Dual => &self.dual,
+            IpStack::Ipv4 => &self.ipv4,
+            IpStack::Ipv6 => &self.ipv6,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -106,27 +178,7 @@ impl TransportState {
     async fn watch(&self) -> std::io::Result<()> {
         let mut resolver = DefaultResolver::new()?;
         loop {
-            let upstreams = resolver
-                .refresh()
-                .await?
-                .iter()
-                .take(MAX_CONCURRENT_QUERIES)
-                .filter_map(|ip| {
-                    match ConnectionInfo::with_addr(&ip.to_string())
-                        .and_then(UpstreamBuilder::with_connection_info)
-                    {
-                        Ok(upstream) => Some(Arc::from(upstream)),
-                        Err(error) => {
-                            warn!(%error, "Could not build discovered DNS upstream");
-                            None
-                        }
-                    }
-                })
-                .collect();
-            self.publish(TransportGeneration {
-                upstreams,
-                invalidated: CancellationToken::new(),
-            });
+            self.publish(TransportGeneration::build(resolver.refresh().await?));
             resolver.changed().await?;
             // Clear and cancel the prior generation even if the same IPs
             // are reachable again after this network transition.
@@ -164,6 +216,7 @@ impl DefaultResolverTransports {
 #[derive(Debug)]
 struct DhcpDnsServersForwarder {
     tag: String,
+    ip_stack: IpStack,
     concurrent: Option<usize>,
     response_selection: ResponseSelectionMode,
     short_circuit: bool,
@@ -180,6 +233,7 @@ impl DhcpDnsServersForwarder {
                 PLUGIN_TYPE,
             )),
             tag,
+            ip_stack: config.ip_stack,
             concurrent: config.concurrent,
             response_selection: config.response_selection,
             short_circuit: config.short_circuit,
@@ -218,7 +272,7 @@ impl Executor for DhcpDnsServersForwarder {
         let result = tokio::select! {
             biased;
             _ = snapshot.invalidated.cancelled() => Err(DnsError::plugin("default network changed during DNS query")),
-            result = self.query(&snapshot.upstreams, &context.request) => result,
+            result = self.query(snapshot.upstreams(self.ip_stack), &context.request) => result,
         };
         match result {
             Ok(message) => {
@@ -276,5 +330,90 @@ impl DhcpDnsServersForwarder {
                 Ok(selected.message)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::network::upstream::QueryDeadline;
+
+    #[derive(Debug)]
+    struct TestUpstream(ConnectionInfo);
+
+    #[async_trait]
+    impl Upstream for TestUpstream {
+        async fn inner_query(&self, _: Message, _: QueryDeadline) -> Result<Message> {
+            unreachable!("transport selection tests never send DNS queries")
+        }
+
+        fn connection_info(&self) -> &ConnectionInfo {
+            &self.0
+        }
+    }
+
+    fn generation(candidates: &[&str], gateway: Option<&str>) -> TransportGeneration {
+        TransportGeneration::from_addresses(
+            &ResolverAddresses {
+                candidates: candidates.iter().map(|ip| ip.parse().unwrap()).collect(),
+                ipv4_gateway: gateway.map(|ip| ip.parse().unwrap()),
+            },
+            |ip| {
+                let info = ConnectionInfo::with_addr(&SocketAddr::new(ip, 53).to_string()).unwrap();
+                assert_eq!(info.remote_ip, Some(ip));
+                Some(Arc::new(TestUpstream(info)))
+            },
+        )
+    }
+
+    fn ips(generation: &TransportGeneration, stack: IpStack) -> Vec<IpAddr> {
+        generation
+            .upstreams(stack)
+            .iter()
+            .map(|upstream| upstream.connection_info().remote_ip.unwrap())
+            .collect()
+    }
+
+    fn parse(ips: &[&str]) -> Vec<IpAddr> {
+        ips.iter().map(|value| value.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn default_resolver_stack_yaml() {
+        for (yaml, expected) in [
+            ("{}", IpStack::Dual),
+            ("ip_stack: dual", IpStack::Dual),
+            ("ip_stack: ipv4", IpStack::Ipv4),
+            ("ip_stack: ipv6", IpStack::Ipv6),
+        ] {
+            let config: DhcpDnsServersConfig = serde_yaml_ng::from_str(yaml).unwrap();
+            assert_eq!(config.ip_stack, expected);
+        }
+        assert!(serde_yaml_ng::from_str::<DhcpDnsServersConfig>("ip_stack: bogus").is_err());
+    }
+
+    #[test]
+    fn default_resolver_dual_uses_only_discovered_resolvers_when_present() {
+        let mixed = generation(&["192.0.2.53", "fd00::53"], Some("192.0.2.1"));
+        assert_eq!(
+            ips(&mixed, IpStack::Dual),
+            parse(&["192.0.2.53", "fd00::53"])
+        );
+        assert_eq!(ips(&mixed, IpStack::Ipv4), parse(&["192.0.2.53"]));
+        assert_eq!(ips(&mixed, IpStack::Ipv6), parse(&["fd00::53"]));
+        assert!(Arc::ptr_eq(&mixed.dual[0], &mixed.ipv4[0]));
+    }
+
+    #[test]
+    fn default_resolver_gateway_never_mixes_with_ipv6_in_dual_mode() {
+        let v6 = generation(&["fd00::53"], Some("192.0.2.1"));
+        assert_eq!(ips(&v6, IpStack::Dual), parse(&["fd00::53"]));
+        assert_eq!(ips(&v6, IpStack::Ipv4), parse(&["192.0.2.1"]));
+        assert_eq!(ips(&v6, IpStack::Ipv6), parse(&["fd00::53"]));
+        let gateway = generation(&[], Some("192.0.2.1"));
+        assert_eq!(ips(&gateway, IpStack::Dual), parse(&["192.0.2.1"]));
+        assert!(ips(&gateway, IpStack::Ipv6).is_empty());
+        let none = generation(&[], None);
+        assert!(ips(&none, IpStack::Dual).is_empty());
     }
 }

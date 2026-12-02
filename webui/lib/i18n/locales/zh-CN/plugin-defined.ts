@@ -480,8 +480,13 @@ export const zhCNPluginDefined = {
     dhcp_dns_servers: {
       name: "DHCP DNS",
       description:
-        "将查询转发给默认网络的 DHCPv4 DNS，没有可用地址时尝试默认网关。",
+        "将查询转发给默认 IPv4 / IPv6 网络的 DNS。",
       fields: {
+        ip_stack: {
+          label: "上游 IP 协议栈",
+          description: "默认双栈，只限制上游地址族，不限制查询类型。",
+          options: { dual: "双栈", ipv4: "仅 IPv4", ipv6: "仅 IPv6" },
+        },
         concurrent: {
           label: "并发上游数",
           description: "省略时并发查询所有发现的地址，最多 32 个。",

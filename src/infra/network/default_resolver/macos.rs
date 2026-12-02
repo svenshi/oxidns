@@ -2,34 +2,83 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::io;
+use std::net::IpAddr;
 
 use super::{Network, output, parse_addresses};
 
 pub(super) async fn discover() -> io::Result<Network> {
-    let route = output("/sbin/route", &["-n", "get", "-inet", "default"]).await?;
-    let interface = field(&route, "interface:")
-        .filter(|interface| !interface.starts_with('-'))
-        .ok_or_else(|| io::Error::other("default route has no interface"))?;
-    let gateway = field(&route, "gateway:").and_then(|value| value.parse().ok());
-    let ipconfig_args = ["getoption", interface, "domain_name_server"];
-    let (lease_dns, local) = tokio::join!(
-        output("/usr/sbin/ipconfig", &ipconfig_args),
+    let (route4, route6, local) = tokio::join!(
+        output("/sbin/route", &["-n", "get", "-inet", "default"]),
+        output("/sbin/route", &["-n", "get", "-inet6", "default"]),
         output("/sbin/ifconfig", &[]),
     );
-    let dns = lease_dns
-        .map(|value| parse_addresses(&value))
-        .unwrap_or_default();
-    let local = local?
+    let route4 = route4.unwrap_or_default();
+    let route6 = route6.unwrap_or_default();
+    let gateway = field(&route4, "gateway:").and_then(|value| value.parse().ok());
+    let (dns4, dns6) = tokio::join!(
+        async {
+            let Some(interface) = route_interface(&route4) else {
+                return Vec::new();
+            };
+            output(
+                "/usr/sbin/ipconfig",
+                &["getoption", interface, "domain_name_server"],
+            )
+            .await
+            .map(|value| {
+                parse_addresses(&value)
+                    .into_iter()
+                    .filter(IpAddr::is_ipv4)
+                    .collect()
+            })
+            .unwrap_or_default()
+        },
+        async {
+            let Some(interface) = route_interface(&route6) else {
+                return Vec::new();
+            };
+            let interface = interface.to_owned();
+            tokio::task::spawn_blocking(move || monitor::ipv6_dns(&interface))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+        },
+    );
+    Ok((
+        dns4.into_iter().chain(dns6).collect(),
+        gateway,
+        local_addresses(&local?),
+    ))
+}
+
+fn route_interface(route: &str) -> Option<&str> {
+    field(route, "interface:").filter(|interface| {
+        !interface.is_empty()
+            && interface
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
+}
+
+fn local_addresses(status: &str) -> Vec<IpAddr> {
+    status
         .lines()
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
-            if fields.next()? != "inet" {
-                return None;
+            match fields.next()? {
+                "inet" => fields.next()?.parse().ok().map(IpAddr::V4),
+                "inet6" => fields
+                    .next()?
+                    .split('%')
+                    .next()?
+                    .parse()
+                    .ok()
+                    .map(IpAddr::V6),
+                _ => None,
             }
-            fields.next()?.parse().ok()
         })
-        .collect();
-    Ok((dns, gateway, local))
+        .collect()
 }
 
 fn field<'a>(route: &'a str, key: &str) -> Option<&'a str> {

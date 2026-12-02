@@ -3,7 +3,7 @@
 
 use std::ffi::c_void;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use serde::Deserialize;
 use tokio::sync::mpsc::{self, Receiver, Sender};
@@ -13,7 +13,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
     MIB_UNICASTIPADDRESS_ROW, NotifyIpInterfaceChange, NotifyRouteChange2,
     NotifyUnicastIpAddressChange,
 };
-use windows::Win32::Networking::WinSock::AF_INET;
+use windows::Win32::Networking::WinSock::AF_UNSPEC;
 
 use super::{Network, output, parse_addresses};
 
@@ -30,18 +30,39 @@ $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -Policy
     Where-Object { $interfaces.ContainsKey($_.InterfaceIndex) } |
     Sort-Object { [long]$_.RouteMetric + $interfaces[$_.InterfaceIndex].InterfaceMetric } |
     Select-Object -First 1
-if (!$route) { '{}'; exit }
-$adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -IncludeHidden -ErrorAction SilentlyContinue
+$adapter = $null
+$gateway = $null
 $dns = ''
+if ($route) {
+    $gateway = $route.NextHop
+    $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -IncludeHidden -ErrorAction SilentlyContinue
+}
 if ($adapter -and $interfaces[$route.InterfaceIndex].Dhcp -eq 'Enabled') {
     $guid = '{' + ([guid]$adapter.InterfaceGuid).ToString() + '}'
     $lease = Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $guid) -ErrorAction SilentlyContinue
     $dns = [string]$lease.DhcpNameServer
 }
+# The IPv6 client setting is per-family and may include non-local manual DNS.
+# It cannot reveal an IPv6 automatic list hidden by an IPv6 override.
+$dns6 = @()
+try {
+    $interfaces6 = @{}
+    Get-NetIPInterface -AddressFamily IPv6 | Where-Object ConnectionState -eq Connected |
+        ForEach-Object { $interfaces6[$_.InterfaceIndex] = $_ }
+    $route6 = Get-NetRoute -AddressFamily IPv6 -DestinationPrefix '::/0' -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+        Where-Object { $interfaces6.ContainsKey($_.InterfaceIndex) } |
+        Sort-Object { [long]$_.RouteMetric + $interfaces6[$_.InterfaceIndex].InterfaceMetric } |
+        Select-Object -First 1
+    if ($route6) {
+        $dns6 = @(Get-DnsClientServerAddress -InterfaceIndex $route6.InterfaceIndex -AddressFamily IPv6 |
+            ForEach-Object { $_.ServerAddresses })
+    }
+} catch {}
 @{
     dns = $dns
-    gateway = $route.NextHop
-    local = @(Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { $_.IPAddress })
+    dns6 = $dns6
+    gateway = $gateway
+    local = @(Get-NetIPAddress | ForEach-Object { $_.IPAddress })
 } | ConvertTo-Json -Compress
 "#;
 
@@ -51,7 +72,52 @@ struct WindowsNetwork {
     dns: String,
     gateway: Option<Ipv4Addr>,
     #[serde(default)]
-    local: Vec<Ipv4Addr>,
+    dns6: Vec<String>,
+    #[serde(default)]
+    local: Vec<String>,
+}
+
+impl WindowsNetwork {
+    fn into_network(self) -> Network {
+        let local: Vec<IpAddr> = self
+            .local
+            .iter()
+            .flat_map(|value| parse_addresses(value))
+            .collect();
+        let mut dns: Vec<IpAddr> = parse_addresses(&self.dns)
+            .into_iter()
+            .filter(IpAddr::is_ipv4)
+            .collect();
+        let ipv6 = self.dns6.iter().filter_map(|value| windows_ipv6(value));
+        // A local endpoint can be an IPv6 override of the automatic list.
+        // No API used here can reconstruct that list, so fail closed for IPv6.
+        if !ipv6.clone().any(|ip| {
+            ip.is_loopback()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|ip| ip.is_loopback() || local.contains(&IpAddr::V4(ip)))
+                || local.contains(&IpAddr::V6(ip))
+        }) {
+            dns.extend(
+                ipv6.filter(|ip| !windows_discovery_placeholder(*ip))
+                    .map(IpAddr::V6),
+            );
+        }
+        (dns, self.gateway, local)
+    }
+}
+
+fn windows_ipv6(value: &str) -> Option<Ipv6Addr> {
+    // A scoped link-local server will be rejected by shared selection.
+    if let Some((address, _)) = value.split_once('%') {
+        let ip: Ipv6Addr = address.parse().ok()?;
+        return (ip.is_unicast_link_local() || ip.is_loopback()).then_some(ip);
+    }
+    value.parse().ok()
+}
+
+fn windows_discovery_placeholder(ip: Ipv6Addr) -> bool {
+    matches!(ip.segments(), [0xFEC0, 0, 0, 0xFFFF, 0, 0, 0, 1..=3])
 }
 
 pub(super) async fn discover() -> io::Result<Network> {
@@ -71,11 +137,7 @@ pub(super) async fn discover() -> io::Result<Network> {
     )
     .await?;
     let network: WindowsNetwork = serde_json::from_str(&value)?;
-    Ok((
-        parse_addresses(&network.dns),
-        network.gateway,
-        network.local,
-    ))
+    Ok(network.into_network())
 }
 
 unsafe extern "system" fn interface_changed(
@@ -159,21 +221,21 @@ impl Monitor {
         // SAFETY: Each call gets its own output slot and the stable context.
         unsafe {
             check(NotifyIpInterfaceChange(
-                AF_INET,
+                AF_UNSPEC,
                 Some(interface_changed),
                 Some(context),
                 false,
                 &mut registration.handles[0],
             ))?;
             check(NotifyRouteChange2(
-                AF_INET,
+                AF_UNSPEC,
                 Some(route_changed),
                 context,
                 false,
                 &mut registration.handles[1],
             ))?;
             check(NotifyUnicastIpAddressChange(
-                AF_INET,
+                AF_UNSPEC,
                 Some(address_changed),
                 Some(context),
                 false,

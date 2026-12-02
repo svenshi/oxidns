@@ -369,10 +369,22 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
     type: "executor",
     name: "DHCP DNS",
     description:
-      "将查询转发给默认网络的 DHCPv4 DNS，没有可用地址时尝试默认网关。",
+      "将查询转发给默认 IPv4 / IPv6 网络的 DNS。",
     icon: "ArrowUpRight",
     metrics: forwardMetrics,
     configSchema: [
+      {
+        key: "ip_stack",
+        label: "上游 IP 协议栈",
+        description: "默认双栈，只限制上游地址族，不限制查询类型。",
+        type: "select",
+        default: "dual",
+        options: [
+          { label: "双栈", value: "dual" },
+          { label: "仅 IPv4", value: "ipv4" },
+          { label: "仅 IPv6", value: "ipv6" },
+        ],
+      },
       {
         key: "concurrent",
         description: "默认并发查询所有发现的 DNS 地址，最多 32 个。",

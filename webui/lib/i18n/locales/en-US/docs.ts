@@ -65,8 +65,9 @@ export const enUSDocs = {
       "- Type: `boolean`; required: no; default: `true`\n- Restore the entire entry request on normal return, error, early termination, or cancellation, including downstream edits even if no option was removed\n- Disable to retain request changes; response, marks, and extensions are not rolled back\n- next covers the remaining sequence; use a child sequence to limit scope\n- Without a continuation, restoring execution leaves the request unchanged; non-restoring execution retains filtering",
   },
   dhcp_dns_servers: {
+    ip_stack: "Filters upstream addresses: dual (default), ipv4, or ipv6.",
     concurrent:
-      "Query all discovered DHCPv4 DNS addresses concurrently by default, up to 32.",
+      "Query all discovered DNS addresses concurrently by default, up to 32.",
     response_selection:
       "Uses the same selection modes as forward; defaults to balanced.",
     short_circuit: "Stop after receiving a DNS response; defaults to false.",

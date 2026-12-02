@@ -536,8 +536,13 @@ export const enUSPluginDefined = {
     dhcp_dns_servers: {
       name: "DHCP DNS",
       description:
-        "Forward queries to DHCPv4 DNS on the default network, or try the IPv4 default gateway.",
+        "Forward queries to DNS on the default IPv4 and IPv6 networks.",
       fields: {
+        ip_stack: {
+          label: "Upstream IP stack",
+          description: "Defaults to dual-stack. Filters upstream addresses, not query types.",
+          options: { dual: "Dual-stack", ipv4: "IPv4 only", ipv6: "IPv6 only" },
+        },
         concurrent: {
           label: "Number of concurrent upstreams",
           description:

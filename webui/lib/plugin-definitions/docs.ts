@@ -62,7 +62,8 @@ export const pluginFieldDocs = {
       "- 类型：`boolean`；必填：否；默认值：`true`\n- 开启时在正常退出、错误、提前结束或取消时恢复进入插件的整份请求，包括下游修改，即使没有删除 Option\n- 关闭时保留请求修改；响应、marks 和扩展属性均不回滚\n- next 包含当前 sequence 的剩余链路；使用子 sequence 限定过滤范围\n- 无 continuation 时，开启恢复最终请求不变；关闭时保留过滤结果",
   },
   dhcp_dns_servers: {
-    concurrent: "默认并发查询所有发现的 DHCPv4 DNS 地址，最多 32 个。",
+    ip_stack: "按上游服务器地址族过滤：dual（默认）、ipv4 或 ipv6。",
+    concurrent: "默认并发查询所有发现的 DNS 地址，最多 32 个。",
     response_selection: "与 forward 的响应选择策略相同；默认 balanced。",
     short_circuit: "成功收到 DNS 响应后停止执行链；默认 false。",
   },
