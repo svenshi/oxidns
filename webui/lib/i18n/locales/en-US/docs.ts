@@ -66,6 +66,8 @@ export const enUSDocs = {
   },
   dhcp_dns_servers: {
     ip_stack: "Filters upstream addresses: dual (default), ipv4, or ipv6.",
+    gateway_fallback:
+      "default: fall back only with no discovered DNS; true: also fall back after an incomplete answer or query failure; false: never fall back.",
     concurrent:
       "Query all discovered DNS addresses concurrently by default, up to 32.",
     response_selection:

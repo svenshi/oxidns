@@ -543,6 +543,15 @@ export const enUSPluginDefined = {
           description: "Defaults to dual-stack. Filters upstream addresses, not query types.",
           options: { dual: "Dual-stack", ipv4: "IPv4 only", ipv6: "IPv6 only" },
         },
+        gateway_fallback: {
+          label: "Gateway fallback",
+          description: "Choose when to try the default gateway as a DNS server.",
+          options: {
+            default: "Only if no DNS is discovered (default)",
+            true: "Also if no answer is found",
+            false: "Never fall back",
+          },
+        },
         concurrent: {
           label: "Number of concurrent upstreams",
           description:

@@ -19,7 +19,7 @@ use super::metrics::ForwardMetrics;
 use super::selection::{ResponseSelectionMode, select_response};
 use crate::config::types::PluginConfig;
 use crate::core::context::DnsContext;
-use crate::core::response::ResponseDisposition;
+use crate::core::response::{ResponseDisposition, classify_response};
 use crate::infra::error::{DnsError, Result};
 use crate::infra::network::default_resolver::{DefaultResolver, ResolverAddresses};
 use crate::infra::network::upstream::{ConnectionInfo, Upstream, UpstreamBuilder};
@@ -40,10 +40,38 @@ enum IpStack {
     Ipv6,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum GatewayFallback {
+    #[default]
+    Default,
+    True,
+    False,
+}
+
+fn deserialize_gateway_fallback<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<GatewayFallback, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Boolean(bool),
+        Named(GatewayFallback),
+    }
+
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Boolean(true) => GatewayFallback::True,
+        Value::Boolean(false) => GatewayFallback::False,
+        Value::Named(mode) => mode,
+    })
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct DhcpDnsServersConfig {
     ip_stack: IpStack,
+    #[serde(deserialize_with = "deserialize_gateway_fallback")]
+    gateway_fallback: GatewayFallback,
     concurrent: Option<usize>,
     response_selection: ResponseSelectionMode,
     short_circuit: bool,
@@ -82,6 +110,8 @@ struct TransportGeneration {
     dual: Vec<Arc<dyn Upstream>>,
     ipv4: Vec<Arc<dyn Upstream>>,
     ipv6: Vec<Arc<dyn Upstream>>,
+    gateways: Vec<Arc<dyn Upstream>>,
+    gateway_split: usize,
     invalidated: CancellationToken,
 }
 
@@ -121,31 +151,41 @@ impl TransportGeneration {
                 family.push(upstream);
             }
         }
-        // Family-specific modes retain their own fallbacks. Dual mode
-        // considers the default gateways only if neither family supplied DNS.
-        let dual_needs_fallback = generation.dual.is_empty();
-        for (family, gateway) in [&mut generation.ipv4, &mut generation.ipv6]
-            .into_iter()
-            .zip(addresses.gateways)
-        {
-            if family.is_empty()
-                && let Some(gateway) = gateway
-                && let Some(upstream) = build(gateway)
+        for (index, gateway) in addresses.gateways.into_iter().enumerate() {
+            if let Some(gateway) = gateway
+                && let Some(upstream) = generation
+                    .discovered(if index == 0 {
+                        IpStack::Ipv4
+                    } else {
+                        IpStack::Ipv6
+                    })
+                    .iter()
+                    .find(|upstream| upstream.connection_info().remote_ip == Some(gateway))
+                    .cloned()
+                    .or_else(|| build(gateway))
             {
-                if dual_needs_fallback {
-                    generation.dual.push(upstream.clone());
-                }
-                family.push(upstream);
+                generation.gateways.push(upstream);
+            }
+            if index == 0 {
+                generation.gateway_split = generation.gateways.len();
             }
         }
         generation
     }
 
-    fn upstreams(&self, stack: IpStack) -> &[Arc<dyn Upstream>] {
+    fn discovered(&self, stack: IpStack) -> &[Arc<dyn Upstream>] {
         match stack {
             IpStack::Dual => &self.dual,
             IpStack::Ipv4 => &self.ipv4,
             IpStack::Ipv6 => &self.ipv6,
+        }
+    }
+
+    fn gateways(&self, stack: IpStack) -> &[Arc<dyn Upstream>] {
+        match stack {
+            IpStack::Dual => &self.gateways,
+            IpStack::Ipv4 => &self.gateways[..self.gateway_split],
+            IpStack::Ipv6 => &self.gateways[self.gateway_split..],
         }
     }
 }
@@ -223,6 +263,7 @@ impl DefaultResolverTransports {
 struct DhcpDnsServersForwarder {
     tag: String,
     ip_stack: IpStack,
+    gateway_fallback: GatewayFallback,
     concurrent: Option<usize>,
     response_selection: ResponseSelectionMode,
     short_circuit: bool,
@@ -240,6 +281,7 @@ impl DhcpDnsServersForwarder {
             )),
             tag,
             ip_stack: config.ip_stack,
+            gateway_fallback: config.gateway_fallback,
             concurrent: config.concurrent,
             response_selection: config.response_selection,
             short_circuit: config.short_circuit,
@@ -278,7 +320,7 @@ impl Executor for DhcpDnsServersForwarder {
         let result = tokio::select! {
             biased;
             _ = snapshot.invalidated.cancelled() => Err(DnsError::plugin("default network changed during DNS query")),
-            result = self.query(snapshot.upstreams(self.ip_stack), &context.request) => result,
+            result = self.query_default_network(&snapshot, &context.request) => result,
         };
         match result {
             Ok(message) => {
@@ -299,6 +341,55 @@ impl Executor for DhcpDnsServersForwarder {
 }
 
 impl DhcpDnsServersForwarder {
+    async fn query_default_network(
+        &self,
+        snapshot: &TransportGeneration,
+        request: &Message,
+    ) -> Result<Message> {
+        let discovered = snapshot.discovered(self.ip_stack);
+        if self.gateway_fallback == GatewayFallback::False {
+            return self.query(discovered, request).await;
+        }
+        let gateways = snapshot.gateways(self.ip_stack);
+        if discovered.is_empty() {
+            return self.query(gateways, request).await;
+        }
+
+        let primary = self.query(discovered, request).await;
+        let is_positive = |message: &Message| {
+            classify_response(message, request.first_question()).is_complete_positive()
+        };
+        if self.gateway_fallback == GatewayFallback::Default
+            || gateways.is_empty()
+            || primary.as_ref().is_ok_and(is_positive)
+        {
+            return primary;
+        }
+
+        // A gateway already tried as an advertised DNS server is not a second
+        // attempt.
+        let attempted = &discovered[..self.active_concurrent(discovered.len())];
+        let remaining: Vec<_> = gateways
+            .iter()
+            .filter(|gateway| !attempted.iter().any(|server| Arc::ptr_eq(server, gateway)))
+            .cloned()
+            .collect();
+        if remaining.is_empty() {
+            return primary;
+        }
+
+        let fallback = self.query(&remaining, request).await;
+        match (primary, fallback) {
+            (_, Ok(answer)) if is_positive(&answer) => Ok(answer),
+            (Err(_), Ok(answer)) => Ok(answer),
+            (primary, _) => primary,
+        }
+    }
+
+    fn active_concurrent(&self, len: usize) -> usize {
+        resolve_active_concurrent(self.concurrent.or(Some(MAX_CONCURRENT_QUERIES)), len)
+    }
+
     async fn query(&self, upstreams: &[Arc<dyn Upstream>], request: &Message) -> Result<Message> {
         match upstreams {
             [] => Err(DnsError::plugin(format!(
@@ -307,10 +398,7 @@ impl DhcpDnsServersForwarder {
             ))),
             [one] => one.query(request.clone()).await,
             upstreams => {
-                let count = resolve_active_concurrent(
-                    self.concurrent.or(Some(MAX_CONCURRENT_QUERIES)),
-                    upstreams.len(),
-                );
+                let count = self.active_concurrent(upstreams.len());
                 let mut queries = JoinSet::new();
                 for upstream in upstreams.iter().take(count) {
                     let upstream = upstream.clone();
@@ -373,8 +461,13 @@ mod tests {
     }
 
     fn ips(generation: &TransportGeneration, stack: IpStack) -> Vec<IpAddr> {
-        generation
-            .upstreams(stack)
+        let discovered = generation.discovered(stack);
+        let upstreams = if discovered.is_empty() {
+            generation.gateways(stack)
+        } else {
+            discovered
+        };
+        upstreams
             .iter()
             .map(|upstream| upstream.connection_info().remote_ip.unwrap())
             .collect()
@@ -396,6 +489,198 @@ mod tests {
             assert_eq!(config.ip_stack, expected);
         }
         assert!(serde_yaml_ng::from_str::<DhcpDnsServersConfig>("ip_stack: bogus").is_err());
+    }
+
+    #[test]
+    fn default_resolver_gateway_fallback_yaml() {
+        for (yaml, expected) in [
+            ("{}", GatewayFallback::Default),
+            ("gateway_fallback: default", GatewayFallback::Default),
+            ("gateway_fallback: true", GatewayFallback::True),
+            ("gateway_fallback: false", GatewayFallback::False),
+            ("gateway_fallback: 'true'", GatewayFallback::True),
+            ("gateway_fallback: 'false'", GatewayFallback::False),
+        ] {
+            let config: DhcpDnsServersConfig = serde_yaml_ng::from_str(yaml).unwrap();
+            assert_eq!(config.gateway_fallback, expected, "{yaml}");
+        }
+        for invalid in ["on-demand", "42", "null", "[]"] {
+            let yaml = format!("gateway_fallback: {invalid}");
+            assert!(serde_yaml_ng::from_str::<DhcpDnsServersConfig>(&yaml).is_err());
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Reply {
+        Positive,
+        Negative,
+        Empty,
+        Error,
+    }
+
+    #[derive(Debug)]
+    struct RecordingUpstream {
+        info: ConnectionInfo,
+        reply: Reply,
+        calls: Arc<std::sync::Mutex<Vec<IpAddr>>>,
+    }
+
+    #[async_trait]
+    impl Upstream for RecordingUpstream {
+        async fn inner_query(&self, request: Message, _: QueryDeadline) -> Result<Message> {
+            let ip = self.info.remote_ip.unwrap();
+            self.calls.lock().unwrap().push(ip);
+            use crate::proto::Rcode;
+            match self.reply {
+                Reply::Positive => Ok(request
+                    .address_response(request.first_question().unwrap(), 60, &[ip])
+                    .unwrap()),
+                Reply::Negative => Ok(request.response(Rcode::NXDomain)),
+                Reply::Empty => Ok(request.response(Rcode::NoError)),
+                Reply::Error => Err(DnsError::plugin("test DNS transport failure")),
+            }
+        }
+
+        fn connection_info(&self) -> &ConnectionInfo {
+            &self.info
+        }
+    }
+
+    #[tokio::test]
+    async fn default_resolver_gateway_fallback_queries_in_two_phases() {
+        crate::infra::clock::AppClock::start();
+        use crate::proto::{DNSClass, Name, Question, Rcode, RecordType};
+
+        const DNS: &str = "192.0.2.53";
+        const GATEWAY: &str = "192.0.2.1";
+        const GATEWAY6: &str = "fd00::1";
+
+        let mut request = Message::new();
+        request.add_question(Question::new(
+            Name::from_ascii("desktop.example.").unwrap(),
+            RecordType::A,
+            DNSClass::IN,
+        ));
+
+        for (mode, primary, gateway, expected_calls, expected_response) in [
+            (
+                GatewayFallback::Default,
+                Some((DNS, Reply::Negative)),
+                Reply::Positive,
+                &[DNS][..],
+                Some((Rcode::NXDomain, 0)),
+            ),
+            (
+                GatewayFallback::Default,
+                None,
+                Reply::Positive,
+                &[GATEWAY],
+                Some((Rcode::NoError, 1)),
+            ),
+            (
+                GatewayFallback::False,
+                Some((DNS, Reply::Negative)),
+                Reply::Positive,
+                &[DNS],
+                Some((Rcode::NXDomain, 0)),
+            ),
+            (
+                GatewayFallback::False,
+                Some((GATEWAY, Reply::Positive)),
+                Reply::Error,
+                &[GATEWAY],
+                Some((Rcode::NoError, 1)),
+            ),
+            (GatewayFallback::False, None, Reply::Positive, &[], None),
+            (
+                GatewayFallback::True,
+                None,
+                Reply::Positive,
+                &[GATEWAY],
+                Some((Rcode::NoError, 1)),
+            ),
+            (
+                GatewayFallback::True,
+                Some((DNS, Reply::Positive)),
+                Reply::Error,
+                &[DNS],
+                Some((Rcode::NoError, 1)),
+            ),
+            (
+                GatewayFallback::True,
+                Some((DNS, Reply::Negative)),
+                Reply::Positive,
+                &[DNS, GATEWAY],
+                Some((Rcode::NoError, 1)),
+            ),
+            (
+                GatewayFallback::True,
+                Some((DNS, Reply::Empty)),
+                Reply::Positive,
+                &[DNS, GATEWAY],
+                Some((Rcode::NoError, 1)),
+            ),
+            (
+                GatewayFallback::True,
+                Some((DNS, Reply::Error)),
+                Reply::Positive,
+                &[DNS, GATEWAY],
+                Some((Rcode::NoError, 1)),
+            ),
+            (
+                GatewayFallback::True,
+                Some((DNS, Reply::Negative)),
+                Reply::Error,
+                &[DNS, GATEWAY],
+                Some((Rcode::NXDomain, 0)),
+            ),
+            (
+                GatewayFallback::True,
+                Some((GATEWAY, Reply::Negative)),
+                Reply::Positive,
+                &[GATEWAY],
+                Some((Rcode::NXDomain, 0)),
+            ),
+        ] {
+            let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let snapshot = TransportGeneration::from_addresses(
+                &ResolverAddresses {
+                    candidates: primary.iter().map(|(ip, _)| ip.parse().unwrap()).collect(),
+                    gateways: [
+                        Some(GATEWAY.parse().unwrap()),
+                        Some(GATEWAY6.parse().unwrap()),
+                    ],
+                },
+                |ip| {
+                    let reply = primary
+                        .filter(|(address, _)| address.parse().ok() == Some(ip))
+                        .map_or(gateway, |(_, reply)| reply);
+                    Some(Arc::new(RecordingUpstream {
+                        info: ConnectionInfo::with_addr(&SocketAddr::new(ip, 53).to_string())
+                            .unwrap(),
+                        reply,
+                        calls: calls.clone(),
+                    }))
+                },
+            );
+            let forwarder = DhcpDnsServersForwarder::new(
+                "fallback_test".into(),
+                DhcpDnsServersConfig {
+                    ip_stack: IpStack::Ipv4,
+                    gateway_fallback: mode,
+                    ..Default::default()
+                },
+            );
+            let result = forwarder.query_default_network(&snapshot, &request).await;
+            assert_eq!(
+                result
+                    .ok()
+                    .map(|message| (message.rcode(), message.answers().len())),
+                expected_response,
+                "{mode:?} {primary:?} {gateway:?}",
+            );
+            assert_eq!(*calls.lock().unwrap(), parse(expected_calls));
+        }
     }
 
     #[test]

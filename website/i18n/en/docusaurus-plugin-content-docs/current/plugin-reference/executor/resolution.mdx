@@ -294,10 +294,15 @@ Discovers DNS upstreams on the default IPv4 and IPv6 networks. It skips loopback
   type: dhcp_dns_servers
   args:
     ip_stack: dual
+    gateway_fallback: default
     short_circuit: true
 ```
 
-- `ip_stack`: `dual` (default) combines both families. `ipv4` and `ipv6` limit the DNS **servers**, not the A or AAAA query types. A single-stack mode tries its default gateway only when no usable DNS exists for that family. Dual mode tries gateways only if neither family has usable DNS. IPv6 link-local gateways are excluded because they require an interface scope.
+- `ip_stack`: `dual` (default) combines both families. `ipv4` and `ipv6` limit the DNS **servers**, not the A or AAAA query types.
+- `gateway_fallback`: only try gateways in the selected address families. IPv6 gateways that need an interface scope (such as `fe80::/10`) are excluded.
+  - `default` (if omitted): try gateways only when no usable DNS server was discovered in any selected family. In dual-stack mode, a discovery in either family prevents fallback.
+  - `true`: also try gateways if the discovered DNS queries fail, or if the reply chosen by `response_selection` has no complete answer (such as NXDOMAIN or an empty answer). An address already tried is not queried again. If the gateway has no complete answer either, keep the original DNS reply, if any.
+  - `false`: never use the default gateway as a fallback. A DNS address explicitly advertised by DHCP or RA is still used, even if it happens to be the gateway.
 - `concurrent`: By default, queries all discovered addresses concurrently (at most 32). Set to `1` to query only the first address in discovery order.
 - `response_selection`: Uses the same selection modes as [`forward`](#forward), defaulting to `balanced`.
 - `short_circuit`: Stops the chain after a successful response when enabled; defaults to `false`.

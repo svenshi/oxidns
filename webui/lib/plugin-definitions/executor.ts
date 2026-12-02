@@ -386,6 +386,18 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
         ],
       },
       {
+        key: "gateway_fallback",
+        label: "网关回退",
+        description: "控制是否在发现或查询 DNS 失败后尝试默认网关。",
+        type: "select",
+        default: "default",
+        options: [
+          { label: "仅未发现 DNS 时（默认）", value: "default" },
+          { label: "查不到答案也尝试", value: "true" },
+          { label: "不回退", value: "false" },
+        ],
+      },
+      {
         key: "concurrent",
         description: "默认并发查询所有发现的 DNS 地址，最多 32 个。",
         label: "并发上游数",

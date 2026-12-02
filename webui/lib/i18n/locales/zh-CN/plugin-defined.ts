@@ -487,6 +487,15 @@ export const zhCNPluginDefined = {
           description: "默认双栈，只限制上游地址族，不限制查询类型。",
           options: { dual: "双栈", ipv4: "仅 IPv4", ipv6: "仅 IPv6" },
         },
+        gateway_fallback: {
+          label: "网关回退",
+          description: "控制是否在发现或查询 DNS 失败后尝试默认网关。",
+          options: {
+            default: "仅未发现 DNS 时（默认）",
+            true: "查不到答案也尝试",
+            false: "不回退",
+          },
+        },
         concurrent: {
           label: "并发上游数",
           description: "省略时并发查询所有发现的地址，最多 32 个。",

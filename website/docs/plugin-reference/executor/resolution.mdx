@@ -342,10 +342,15 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
   type: dhcp_dns_servers
   args:
     ip_stack: dual
+    gateway_fallback: default
     short_circuit: true
 ```
 
-- `ip_stack`：`dual`（默认）合并两族；`ipv4` 或 `ipv6` 只使用对应地址族的 DNS **服务器**，不限制 A / AAAA 查询。单栈只在该族没有可用 DNS 时尝试同族默认网关；双栈只有两族都无可用 DNS 才尝试网关。IPv6 网关只有在地址不需要接口作用域时才可尝试；不会猜 `fe80::/10` 网关。
+- `ip_stack`：`dual`（默认）合并两族；`ipv4` 或 `ipv6` 只使用对应地址族的 DNS **服务器**，不限制 A / AAAA 查询。
+- `gateway_fallback`：只尝试所选地址族的默认网关；不尝试需要接口作用域的 IPv6 网关（如 `fe80::/10`）。
+  - `default`（省略时）：仅在所选地址族都没有发现可用 DNS 时尝试网关。双栈下任一族发现 DNS，都不会尝试网关。
+  - `true`：也在已发现的 DNS 查询失败，或按 `response_selection` 选出的响应没有完整答案时（例如 NXDOMAIN 或空答案）再尝试网关。已查询过的地址不会重复尝试；如果网关也没有完整答案，保留原 DNS 响应（如有）。
+  - `false`：不以默认网关兜底。DHCP 或 RA 明确下发的 DNS 地址仍照常使用，即使它恰好也是网关。
 - `concurrent`：省略时并发查询所有发现的地址（最多 32 个）；设为 `1` 时只查询按发现顺序的第一个地址。
 - `response_selection`：与 [`forward`](#forward) 使用同样的响应选择策略，默认 `balanced`。
 - `short_circuit`：成功收到响应后是否停止执行链，默认 `false`。
