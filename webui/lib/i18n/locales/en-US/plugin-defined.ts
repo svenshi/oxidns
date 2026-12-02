@@ -533,6 +533,47 @@ export const enUSPluginDefined = {
         },
       },
     },
+    dhcp_dns_servers: {
+      name: "DHCP DNS",
+      description:
+        "Forward queries to DNS on the default IPv4 and IPv6 networks.",
+      fields: {
+        ip_stack: {
+          label: "Upstream IP stack",
+          description: "Defaults to dual-stack. Filters upstream addresses, not query types.",
+          options: { dual: "Dual-stack", ipv4: "IPv4 only", ipv6: "IPv6 only" },
+        },
+        gateway_fallback: {
+          label: "Gateway fallback",
+          description: "Choose when to try the default gateway as a DNS server.",
+          options: {
+            default: "Only if no DNS is discovered (default)",
+            true: "Also if no answer is found",
+            false: "Never fall back",
+          },
+        },
+        concurrent: {
+          label: "Number of concurrent upstreams",
+          description:
+            "If omitted, query all discovered servers concurrently, up to 32.",
+        },
+        response_selection: {
+          label: "Response selection",
+          description: "Defaults to balanced.",
+          options: {
+            fastest: "Fastest response",
+            balanced: "Balanced",
+            prefer_positive: "Prefer positive answer",
+            consensus: "Negative consensus",
+          },
+        },
+        short_circuit: {
+          label: "Stop on success",
+          description:
+            "Stop the executor chain after receiving a DNS response.",
+        },
+      },
+    },
     cache: {
       name: "Cache",
       description:

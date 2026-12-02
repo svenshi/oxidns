@@ -7,6 +7,8 @@
 
 mod concurrent;
 mod config;
+#[cfg(feature = "plugin-dhcp-dns-servers")]
+mod dhcp_dns_servers;
 mod factory;
 mod metrics;
 mod selection;

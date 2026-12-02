@@ -64,6 +64,16 @@ export const enUSDocs = {
     restore_request:
       "- Type: `boolean`; required: no; default: `true`\n- Restore the entire entry request on normal return, error, early termination, or cancellation, including downstream edits even if no option was removed\n- Disable to retain request changes; response, marks, and extensions are not rolled back\n- next covers the remaining sequence; use a child sequence to limit scope\n- Without a continuation, restoring execution leaves the request unchanged; non-restoring execution retains filtering",
   },
+  dhcp_dns_servers: {
+    ip_stack: "Filters upstream addresses: dual (default), ipv4, or ipv6.",
+    gateway_fallback:
+      "default: fall back only with no discovered DNS; true: also fall back after an incomplete answer or query failure if time remains; false: never fall back.",
+    concurrent:
+      "Query all discovered DNS addresses concurrently by default, up to 32.",
+    response_selection:
+      "Uses the same selection modes as forward; defaults to balanced.",
+    short_circuit: "Stop after receiving a DNS response; defaults to false.",
+  },
   forward: {
     concurrent:
       "- Type: `integer`; required: no; default value: `1`\n- Value range: clamped to `1..=32` during actual operation, and never above the upstream count.\n- Recommended range: `2..=8`; higher values are intended for advanced observation or special deployments.\n- Function: Define the number of concurrent query fanouts in multi-upstream mode.\n- Operational impact:\n  - The larger the value, the more active the multi-upstream competition will be, but at the same time it will increase the amount of upstream requests.",

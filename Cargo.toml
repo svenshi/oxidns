@@ -207,6 +207,7 @@ full = [
     "upstream-doh3",
     "plugin-mikrotik",
     "plugin-ipset",
+    "plugin-dhcp-dns-servers",
 ]
 
 # --- Management API surface ------------------------------------------------
@@ -284,6 +285,12 @@ plugin-query-recorder = ["api", "_sequence-step-recording", "dep:rusqlite", "dep
 
 # `ipset` + `nftset` executors (Linux netlink-backed firewall set sync).
 plugin-ipset = ["dep:ripset"]
+
+# `dhcp_dns_servers` executor (default-network DNS discovery).
+plugin-dhcp-dns-servers = [
+    "windows/Win32_NetworkManagement_IpHelper",
+    "windows/Win32_NetworkManagement_Ndis",
+]
 
 # `cron` executor (cron-expression scheduled triggers).
 plugin-cron = ["_task-cron"]
