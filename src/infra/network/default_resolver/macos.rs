@@ -4,7 +4,12 @@
 use std::io;
 use std::net::IpAddr;
 
+use tokio::sync::Semaphore;
+
 use super::{Network, output, parse_addresses};
+
+// A timed-out async discovery cannot cancel an active blocking CF call.
+static IPV6_DISCOVERY: Semaphore = Semaphore::const_new(1);
 
 pub(super) async fn discover() -> io::Result<Network> {
     let (route4, route6, local) = tokio::join!(
@@ -45,11 +50,18 @@ pub(super) async fn discover() -> io::Result<Network> {
                 return Vec::new();
             };
             let interface = interface.to_owned();
-            tokio::task::spawn_blocking(move || monitor::ipv6_dns(&interface))
+            let permit = IPV6_DISCOVERY
+                .acquire()
                 .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or_default()
+                .expect("static semaphore is never closed");
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                monitor::ipv6_dns(&interface)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
         },
     );
     Ok((

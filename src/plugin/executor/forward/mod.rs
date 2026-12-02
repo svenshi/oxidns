@@ -15,8 +15,6 @@ mod selection;
 mod single;
 
 pub use config::ForwardConfig;
-#[cfg(feature = "plugin-dhcp-dns-servers")]
-pub(crate) use dhcp_dns_servers::DefaultResolverTransports;
 pub use factory::ForwardFactory;
 pub use selection::ResponseSelectionMode;
 

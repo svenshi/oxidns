@@ -7,8 +7,6 @@
 //! enabling better testability and support for multiple server instances.
 
 use std::collections::{HashMap, HashSet};
-#[cfg(feature = "plugin-dhcp-dns-servers")]
-use std::sync::Weak;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use dashmap::DashMap;
@@ -18,8 +16,6 @@ use crate::config::types::PluginConfig;
 use crate::infra::error::{DnsError, Result};
 use crate::plugin::dependency::DependencyKind;
 use crate::plugin::executor::Executor;
-#[cfg(feature = "plugin-dhcp-dns-servers")]
-use crate::plugin::executor::forward::DefaultResolverTransports;
 #[cfg(feature = "api")]
 use crate::plugin::matcher::MatcherRuntimeControl;
 use crate::plugin::matcher::{Matcher, MatcherRef};
@@ -102,9 +98,6 @@ pub struct PluginRegistry {
     /// Initialization order of plugins (for deterministic shutdown)
     init_order: Mutex<Vec<String>>,
 
-    #[cfg(feature = "plugin-dhcp-dns-servers")]
-    default_resolver_transports: Mutex<Weak<DefaultResolverTransports>>,
-
     #[cfg(debug_assertions)]
     test_runtime_guard: Mutex<Option<TestRuntimeGuard>>,
 }
@@ -118,8 +111,6 @@ impl PluginRegistry {
             factory_kinds: HashMap::new(),
             plugins: DashMap::new(),
             init_order: Mutex::new(Vec::new()),
-            #[cfg(feature = "plugin-dhcp-dns-servers")]
-            default_resolver_transports: Mutex::new(Weak::new()),
             #[cfg(debug_assertions)]
             test_runtime_guard: Mutex::new(None),
         }

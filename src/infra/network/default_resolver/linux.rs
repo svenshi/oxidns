@@ -17,14 +17,8 @@ pub(super) async fn discover() -> io::Result<Network> {
         netlink::default_route(libc::AF_INET6 as u8),
     );
     let local = local?;
-    let route4 = route4.unwrap_or_else(|error| {
-        tracing::debug!(%error, "IPv4 default route discovery failed");
-        None
-    });
-    let route6 = route6.unwrap_or_else(|error| {
-        tracing::debug!(%error, "IPv6 default route discovery failed");
-        None
-    });
+    let route4 = route4?;
+    let route6 = route6?;
     let (mut dns, v6) = tokio::join!(discover_v4(route4.as_ref()), discover_v6(route6.as_ref()));
     dns.extend(v6);
     let gateways = [

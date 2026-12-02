@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Forward to automatically discovered DNS on the default network.
-//! Network changes retire the shared upstream snapshot; gateway fallback
-//! policy remains local to each executor.
+//! Each configured executor owns its discovery task and upstream snapshot.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use arc_swap::ArcSwapOption;
 use async_trait::async_trait;
 use serde::Deserialize;
-use tokio::sync::Notify;
 use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
@@ -25,7 +25,9 @@ use crate::config::types::PluginConfig;
 use crate::core::context::DnsContext;
 use crate::core::response::{ResponseDisposition, classify_response};
 use crate::infra::error::{DnsError, Result};
-use crate::infra::network::default_resolver::{DefaultResolver, ResolverAddresses};
+use crate::infra::network::default_resolver::{
+    DISCOVERY_TIMEOUT, DefaultResolver, ResolverAddresses,
+};
 use crate::infra::network::upstream::{ConnectionInfo, Upstream, UpstreamBuilder};
 use crate::infra::observability::metrics::{register_metric_source, unregister_metric_source};
 use crate::plugin::executor::{ExecStep, Executor};
@@ -188,72 +190,75 @@ impl TransportGeneration {
     }
 }
 
+const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const EVENT_SETTLE: Duration = Duration::from_millis(100);
+const RETRY_INITIAL: Duration = Duration::from_secs(1);
+const RETRY_LIMIT: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Default)]
 struct TransportState {
     snapshot: ArcSwapOption<TransportGeneration>,
-    ready: Notify,
 }
 
 impl TransportState {
-    async fn wait_ready(&self) -> Arc<TransportGeneration> {
-        loop {
-            let ready = self.ready.notified();
-            if let Some(snapshot) = self.snapshot.load_full() {
-                return snapshot;
-            }
-            ready.await;
+    fn replace(&self, next: Option<Arc<TransportGeneration>>) {
+        if let Some(previous) = self.snapshot.swap(next) {
+            previous.invalidated.cancel();
         }
     }
 
-    fn publish(&self, next: TransportGeneration) {
-        if let Some(previous) = self.snapshot.swap(Some(Arc::new(next))) {
-            previous.invalidated.cancel();
-        }
-        self.ready.notify_waiters();
+    fn publish(&self, addresses: &ResolverAddresses) {
+        self.replace(Some(Arc::new(TransportGeneration::build(addresses))));
     }
 
     async fn run(self: Arc<Self>) {
-        if let Err(error) = self.watch().await {
-            warn!(%error, "Default resolver network notifications stopped; clearing cache");
-            self.publish(TransportGeneration::default());
-        }
-    }
-
-    async fn watch(&self) -> std::io::Result<()> {
-        let mut resolver = DefaultResolver::new()?;
+        let mut retry = RETRY_INITIAL;
         loop {
-            self.publish(TransportGeneration::build(&resolver.refresh().await?));
-            resolver.changed().await?;
-            // Clear and cancel the prior generation even if the same IPs
-            // are reachable again after this network transition.
-            if let Some(previous) = self.snapshot.swap(None) {
-                previous.invalidated.cancel();
+            if let Err(error) = self.watch(&mut retry).await {
+                self.replace(None);
+                warn!(%error, ?retry, "Could not refresh default network DNS; retrying");
+                sleep(retry).await;
+                retry = (retry * 2).min(RETRY_LIMIT);
             }
         }
     }
-}
 
-#[derive(Debug)]
-pub(crate) struct DefaultResolverTransports {
-    state: Arc<TransportState>,
-    worker: OnceLock<AbortOnDropHandle<()>>,
-}
-
-impl DefaultResolverTransports {
-    pub(crate) fn new() -> Self {
-        Self {
-            state: Arc::new(TransportState::default()),
-            worker: OnceLock::new(),
-        }
+    async fn refresh(&self, resolver: &mut DefaultResolver) -> std::io::Result<ResolverAddresses> {
+        timeout(DISCOVERY_TIMEOUT, async {
+            loop {
+                tokio::select! {
+                    biased;
+                    event = resolver.changed() => {
+                        event?;
+                        self.replace(None);
+                        sleep(EVENT_SETTLE).await;
+                    }
+                    addresses = DefaultResolver::discover() => return addresses,
+                }
+            }
+        })
+        .await?
     }
 
-    async fn get(&self) -> Arc<TransportGeneration> {
-        if let Some(snapshot) = self.state.snapshot.load_full() {
-            return snapshot;
+    async fn watch(&self, retry: &mut Duration) -> std::io::Result<()> {
+        let mut resolver = DefaultResolver::new()?;
+        let mut current = self.refresh(&mut resolver).await?;
+        self.publish(&current);
+        *retry = RETRY_INITIAL;
+        loop {
+            if let Ok(result) = timeout(REFRESH_INTERVAL, resolver.changed()).await {
+                result?;
+                // Do not use old local DNS across a possible network switch,
+                // even when both networks advertise the same addresses.
+                self.replace(None);
+                sleep(EVENT_SETTLE).await;
+            }
+            let next = self.refresh(&mut resolver).await?;
+            if self.snapshot.load().is_none() || next != current {
+                self.publish(&next);
+                current = next;
+            }
         }
-        self.worker
-            .get_or_init(|| AbortOnDropHandle::new(tokio::spawn(self.state.clone().run())));
-        self.state.wait_ready().await
     }
 }
 
@@ -265,7 +270,8 @@ struct DhcpDnsServersForwarder {
     concurrent: Option<usize>,
     response_selection: ResponseSelectionMode,
     short_circuit: bool,
-    transports: Option<Arc<DefaultResolverTransports>>,
+    transports: Arc<TransportState>,
+    worker: Mutex<Option<AbortOnDropHandle<()>>>,
     metrics: Arc<ForwardMetrics>,
 }
 
@@ -283,7 +289,8 @@ impl DhcpDnsServersForwarder {
             concurrent: config.concurrent,
             response_selection: config.response_selection,
             short_circuit: config.short_circuit,
-            transports: None,
+            transports: Arc::new(TransportState::default()),
+            worker: Mutex::new(None),
         }
     }
 }
@@ -294,13 +301,29 @@ impl Plugin for DhcpDnsServersForwarder {
         &self.tag
     }
 
-    async fn init(&mut self, context: &PluginInitContext<'_>) -> Result<()> {
+    async fn init(&mut self, _context: &PluginInitContext<'_>) -> Result<()> {
         register_metric_source(self.metrics.clone())?;
-        self.transports = Some(context.default_resolver_transports());
+        let worker = self
+            .worker
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner());
+        *worker = Some(AbortOnDropHandle::new(tokio::spawn(
+            self.transports.clone().run(),
+        )));
         Ok(())
     }
 
     async fn destroy(&self) -> Result<()> {
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(worker) = worker {
+            worker.abort();
+            let _ = worker.await;
+        }
+        self.transports.replace(None);
         unregister_metric_source(&self.tag);
         Ok(())
     }
@@ -310,15 +333,15 @@ impl Plugin for DhcpDnsServersForwarder {
 impl Executor for DhcpDnsServersForwarder {
     async fn execute(&self, context: &mut DnsContext) -> Result<ExecStep> {
         let start = self.metrics.record_query_start();
-        let transports = self
-            .transports
-            .as_ref()
-            .ok_or_else(|| DnsError::plugin("dhcp_dns_servers was not initialized"))?;
-        let snapshot = transports.get().await;
-        let result = tokio::select! {
-            biased;
-            _ = snapshot.invalidated.cancelled() => Err(DnsError::plugin("default network changed during DNS query")),
-            result = self.query_default_network(&snapshot, &context.request) => result,
+        let result = match self.transports.snapshot.load_full() {
+            Some(snapshot) => tokio::select! {
+                biased;
+                _ = snapshot.invalidated.cancelled() => Err(DnsError::plugin("default network changed during DNS query")),
+                result = self.query_default_network(&snapshot, &context.request) => result,
+            },
+            None => Err(DnsError::plugin(
+                "default network DNS discovery is not ready",
+            )),
         };
         match result {
             Ok(message) => {
@@ -429,6 +452,43 @@ impl DhcpDnsServersForwarder {
 mod tests {
     use super::*;
     use crate::infra::network::upstream::QueryDeadline;
+
+    #[tokio::test]
+    async fn default_resolver_returns_not_ready_without_waiting_for_discovery() {
+        crate::infra::clock::AppClock::start();
+        let forwarder = DhcpDnsServersForwarder::new("not_ready_test".into(), Default::default());
+        let mut context = DnsContext::new("127.0.0.1:12345".parse().unwrap(), Message::new());
+        let result = timeout(Duration::from_millis(100), forwarder.execute(&mut context))
+            .await
+            .expect("request must not wait for discovery");
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("discovery is not ready")
+        );
+        assert!(context.response.is_none());
+    }
+
+    #[tokio::test]
+    async fn default_resolver_destroy_reaps_worker_and_invalidates_snapshot() {
+        crate::infra::clock::AppClock::start();
+        let forwarder =
+            DhcpDnsServersForwarder::new("worker_cleanup_test".into(), Default::default());
+        let state = forwarder.transports.clone();
+        let snapshot = Arc::new(TransportGeneration::default());
+        state.replace(Some(snapshot.clone()));
+        let work_state = state.clone();
+        let handle = tokio::spawn(async move {
+            std::future::pending::<()>().await;
+            drop(work_state);
+        });
+        *forwarder.worker.lock().unwrap() = Some(AbortOnDropHandle::new(handle));
+        forwarder.destroy().await.unwrap();
+        assert!(snapshot.invalidated.is_cancelled());
+        assert!(state.snapshot.load().is_none());
+        assert_eq!(Arc::strong_count(&state), 2);
+    }
 
     #[derive(Debug)]
     struct TestUpstream(ConnectionInfo);

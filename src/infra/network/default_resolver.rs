@@ -5,7 +5,6 @@
 
 use std::io;
 use std::net::IpAddr;
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::time::Duration;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -18,6 +17,12 @@ const COMMAND_TIMEOUT: Duration = if cfg!(windows) {
     Duration::from_secs(2)
 };
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) const DISCOVERY_TIMEOUT: Duration = COMMAND_TIMEOUT.saturating_mul(2);
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub(crate) const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
+
 pub(crate) const fn is_supported() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos", windows))
 }
@@ -25,7 +30,7 @@ pub(crate) const fn is_supported() -> bool {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 type Network = (Vec<IpAddr>, [Option<IpAddr>; 2], Vec<IpAddr>);
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct ResolverAddresses {
     pub(crate) candidates: Vec<IpAddr>,
     pub(crate) gateways: [Option<IpAddr>; 2],
@@ -34,8 +39,7 @@ pub(crate) struct ResolverAddresses {
 async fn discover() -> io::Result<ResolverAddresses> {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
-        let (dns, gateways, local) =
-            tokio::time::timeout(2 * COMMAND_TIMEOUT, platform::discover()).await??;
+        let (dns, gateways, local) = platform::discover().await?;
         Ok(select_servers(dns, gateways, &local))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -77,20 +81,8 @@ impl DefaultResolver {
         })
     }
 
-    /// A newer event supersedes any observation still in progress.
-    pub(crate) async fn refresh(&mut self) -> io::Result<ResolverAddresses> {
-        loop {
-            tokio::select! {
-                biased;
-                event = self.monitor.changed() => event?,
-                result = discover() => {
-                    return Ok(result.unwrap_or_else(|error| {
-                        tracing::debug!(%error, "Default DNS discovery failed");
-                        ResolverAddresses::default()
-                    }));
-                }
-            }
-        }
+    pub(crate) async fn discover() -> io::Result<ResolverAddresses> {
+        discover().await
     }
 
     pub(crate) async fn changed(&mut self) -> io::Result<()> {

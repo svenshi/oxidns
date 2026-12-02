@@ -358,6 +358,32 @@ pub(super) fn interface_name(ifindex: u32) -> Option<String> {
     }
 }
 
+// A route for a non-default prefix cannot change the main-table default
+// route selected by this resolver. Keep link/address and unknown events
+// conservative so we cannot reuse a prior LAN's connections after a move.
+fn may_change_default(mut data: &[u8]) -> io::Result<bool> {
+    while !data.is_empty() {
+        if data.len() < HEADER {
+            return Err(invalid());
+        }
+        let len = u32_at(data, 0) as usize;
+        let message = take_record(&mut data, len, HEADER)?;
+        match u16_at(message, 4) {
+            libc::RTM_NEWROUTE | libc::RTM_DELROUTE => {
+                let payload = message
+                    .get(HEADER..HEADER + ROUTE_HEADER)
+                    .ok_or_else(invalid)?;
+                if payload[1] == 0 {
+                    return Ok(true);
+                }
+            }
+            kind if i32::from(kind) == libc::NLMSG_NOOP => {}
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) struct Monitor {
     socket: AsyncFd<OwnedFd>,
     buffer: Vec<u8>,
@@ -377,17 +403,21 @@ impl Monitor {
     }
 
     pub(crate) async fn changed(&mut self) -> io::Result<()> {
-        match receive(&self.socket, &mut self.buffer).await {
-            Ok(_) => Ok(()),
-            // Lost notifications are a reason to invalidate, not to retain old
-            // state.
-            Err(error)
-                if error.raw_os_error() == Some(libc::ENOBUFS)
-                    || error.kind() == io::ErrorKind::InvalidData =>
-            {
-                Ok(())
+        loop {
+            match receive(&self.socket, &mut self.buffer).await {
+                Ok(count) if matches!(may_change_default(&self.buffer[..count]), Ok(false)) => {
+                    tokio::task::yield_now().await;
+                }
+                Ok(_) => return Ok(()),
+                // Lost or malformed notifications require a fresh snapshot.
+                Err(error)
+                    if error.raw_os_error() == Some(libc::ENOBUFS)
+                        || error.kind() == io::ErrorKind::InvalidData =>
+                {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => Err(error),
         }
     }
 }
@@ -401,6 +431,21 @@ mod tests {
         raw.extend_from_slice(&kind.to_ne_bytes());
         raw.extend_from_slice(value);
         raw.resize(raw.len().next_multiple_of(4), 0);
+    }
+
+    #[test]
+    fn default_resolver_ignores_nondefault_route_notifications_only() {
+        let mut event = [0; HEADER + ROUTE_HEADER];
+        let len = event.len() as u32;
+        event[..4].copy_from_slice(&len.to_ne_bytes());
+        event[4..6].copy_from_slice(&libc::RTM_NEWROUTE.to_ne_bytes());
+        event[HEADER + 1] = 24;
+        assert!(!may_change_default(&event).unwrap());
+        assert!(may_change_default(&event[..HEADER]).is_err());
+        event[HEADER + 1] = 0;
+        assert!(may_change_default(&event).unwrap());
+        event[4..6].copy_from_slice(&libc::RTM_NEWLINK.to_ne_bytes());
+        assert!(may_change_default(&event).unwrap());
     }
 
     #[test]

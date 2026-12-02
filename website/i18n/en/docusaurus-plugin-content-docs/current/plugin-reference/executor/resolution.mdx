@@ -287,6 +287,8 @@ Per-upstream series are also exported with an `upstream` label (the upstream tag
 
 <PluginAvailability from="full" />
 
+Custom builds can enable `plugin-dhcp-dns-servers` directly. The `minimal` and `standard` bundles omit it by default.
+
 Discovers DNS upstreams on the default IPv4 and IPv6 networks. It skips loopback, local interface addresses, and IPv6 link-local addresses. It does not guess upstreams from a global resolver list, append search suffixes, or use broadcast or mDNS.
 
 ```yaml
@@ -308,9 +310,9 @@ Discovers DNS upstreams on the default IPv4 and IPv6 networks. It skips loopback
 - `short_circuit`: Stops the chain after a successful response when enabled; defaults to `false`.
 - Static `upstreams` are not accepted. Use `forward` to set fixed upstreams.
 
-Discovery starts with the first query and runs again on supported network-change notifications. Discovered addresses are queried over plain DNS. DHCP may advertise public resolvers, so this is not a LAN-only guarantee. Do not share answer caches across networks for local names. If names must stay on the LAN, use an explicitly configured trusted LAN resolver.
+The plugin starts discovery during initialization. Queries fail promptly before a valid snapshot is ready. Network notifications invalidate the old snapshot; periodic refresh and retry with backoff cover missed notifications and discovery errors. Discovered addresses are queried over plain DNS. DHCP may advertise public resolvers, so this is not a LAN-only guarantee. Do not share answer caches across networks for local names. If names must stay on the LAN, use an explicitly configured trusted LAN resolver.
 
-Runtime platforms: Linux reads routes, local addresses, and network events directly from the kernel without iproute2. Where available, NetworkManager exposes DHCPv6 options, and systemd-networkd can expose DHCPv6 and RA DNS. macOS reads dynamic DHCPv6/RA state for the default IPv6 network service. Windows does not use an API that separates DHCPv6/RA from manual IPv6 DNS, so its IPv6 path is limited to the eligible gateway fallback. The plugin does not consume effective per-interface IPv6 DNS lists. A DNS-only change may not trigger a network notification.
+Runtime platforms: Linux reads routes, local addresses, and network events directly from the kernel without iproute2. Where available, NetworkManager exposes DHCPv6 options, and systemd-networkd can expose DHCPv6 and RA DNS. macOS reads dynamic DHCPv6/RA state for the default IPv6 network service. Windows does not use an API that separates DHCPv6/RA from manual IPv6 DNS, so its IPv6 path is limited to the eligible gateway fallback. The plugin does not consume effective per-interface IPv6 DNS lists. A DNS-only change may not trigger a network notification, so periodic refresh also checks it.
 
 ---
 
