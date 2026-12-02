@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Forward to automatically discovered DNS on the default network.
-//! YAML `args` selects the address family, gateway fallback, and forwarding
-//! options. Uses platform discovery on Linux, macOS, and Windows and the shared
-//! upstream pools. Each instance starts its worker at init and stops it at
-//! destroy. Queries read the current snapshot without waiting for discovery and
-//! fail fast if it is absent.
+//!
+//! YAML `args` accepts `ip_stack`, `gateway_fallback`, `concurrent`,
+//! `response_selection`, and `short_circuit`. Requires
+//! `plugin-dhcp-dns-servers` and platform discovery, but no plugin tag
+//! dependencies or configured upstreams. Uses the shared upstream pools.
+//!
+//! Each instance starts discovery at init and stops it at destroy. Queries read
+//! the current upstream snapshot and fail promptly if it is absent; discovery
+//! and its OS calls stay off the query path.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
