@@ -113,6 +113,11 @@ tower-service = { version = "0.3", optional = true }
 # in addition to the `hosts` / `redirect` executors.
 aho-corasick = "1.1.4"
 prost = { version = "0.14", optional = true }
+# `bgp_route` executor (GoBGP gRPC route injection). The `channel` feature
+# provides `Channel`/`Endpoint` without pulling the server router stack.
+tonic = { version = "0.14", default-features = false, features = ["channel"], optional = true }
+tonic-prost = { version = "0.14", optional = true }
+tokio-stream = { version = "0.1", optional = true }
 psl = { version = "2.1", optional = true }
 regex = "1.12.2"
 
@@ -206,6 +211,7 @@ full = [
     "resolver-doh3",
     "upstream-doh3",
     "plugin-mikrotik",
+    "plugin-bgp-route",
     "plugin-ipset",
 ]
 
@@ -277,6 +283,9 @@ plugin-ros-address-list = ["dep:mikrotik-rs", "mikrotik-rs/tokio-tls", "_tls-cli
 
 # `ros_route` executor (MikroTik RouterOS dynamic-route integration).
 plugin-ros-route = ["dep:mikrotik-rs", "mikrotik-rs/tokio-tls", "_tls-client"]
+
+# `bgp_route` executor (GoBGP gRPC route injection with community/next-hop).
+plugin-bgp-route = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:http", "dep:tokio-stream"]
 
 # `query_recorder` executor backed by bundled SQLite. Its management API
 # surface is part of the build, hence the `api` requirement.

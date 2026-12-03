@@ -675,4 +675,48 @@ export const pluginFieldDocs = {
     selectors:
       "- 类型：`array`；必填：否；默认值：空数组\n- 作用：按 code 提取部分规则。\n- 行为：\n  - 大小写不敏感精确匹配。\n  - 多个 selector 取并集。\n  - 未设置或空数组时，加载整个 dat 文件的全部 CIDR 并集。",
   },
+  bgp_route: {
+    address:
+      "- 类型：`string`；必填：是；默认值：无\n- 作用：指定 GoBGP gRPC 服务地址，通常写为 `host:port`。\n- 前提：对应 gobgpd 需以 `--api-hosts` 开放 gRPC。",
+    community:
+      "- 类型：`string`；必填：否；默认值：无\n- 作用：为注入的路由附加 BGP 团体字，格式为 `ASN:value`。\n- 行为：省略时不携带团体字。",
+    nexthop4:
+      "- 类型：`string`；必填：否；默认值：无\n- 作用：指定 IPv4 主机路由的下一跳。\n- 约束：要注入 IPv4 地址时必填；GoBGP 不接受缺少下一跳的非撤销路径。",
+    nexthop6:
+      "- 类型：`string`；必填：否；默认值：无\n- 作用：指定 IPv6 主机路由的下一跳，通过 MP_REACH_NLRI 下发。\n- 约束：要注入 IPv6 地址时必填；未配置时 IPv6 观测会被跳过并记录日志。",
+    connect_timeout:
+      "- 类型：`integer`；必填：否；默认值：`5`\n- 单位：秒\n- 作用：限制建立 GoBGP gRPC 连接的等待时间。",
+    request_timeout:
+      "- 类型：`integer`；必填：否；默认值：`10`\n- 单位：秒\n- 作用：限制单次 gRPC 调用（AddPath / DeletePath / ListPath）的等待时间。",
+    "async":
+      "- 类型：`bool`；必填：否；默认值：`true`\n- 作用：`true` 时观测入队后立即返回，不阻塞 DNS 主路径；`false` 时等待 manager 完成一次处理。",
+    wait_timeout:
+      "- 类型：`duration`；必填：否；默认值：`8s`\n- 作用：仅 `async: false` 时生效，限制等待处理完成的时间；超时后观测仍会在后台继续执行。\n- 支持：`30s` / `10m` / `1h` 或纯数字（秒）。",
+    queue_capacity:
+      "- 类型：`integer`；必填：否；默认值：`16384`\n- 作用：观测队列容量；队列满时丢弃新观测并记录日志。",
+    ttl:
+      "- 类型：`object`；必填：否；默认值：由各子项决定\n- 作用：控制注入路由的生存周期。BGP 路径本身不会过期，到期撤销完全由此处配置驱动。",
+    "ttl.default":
+      "- 类型：`integer`；必填：否；默认值：`300`\n- 单位：秒\n- 作用：应答中缺少 TTL 时使用的租约长度。",
+    "ttl.min":
+      "- 类型：`integer`；必填：否；默认值：`60`\n- 单位：秒\n- 作用：租约下限。",
+    "ttl.max":
+      "- 类型：`integer`；必填：否；默认值：`3600`\n- 单位：秒\n- 作用：租约上限。",
+    "ttl.fixed":
+      "- 类型：`integer`；必填：否；默认值：`0`\n- 单位：秒\n- 作用：大于 0 时忽略应答 TTL，强制使用该值。\n- 典型用法：要表达“最后一次解析后 N 天失效”（例如 30 天 = `2592000`）必须用它；`default` 只在应答无 TTL 时生效，无法覆盖上游给出的短 TTL。",
+    "ttl.persist":
+      "- 类型：`bool`；必填：否；默认值：`false`\n- 作用：设为 `true` 时不设租约，路由一直保留到手动撤销或关闭清理。",
+    snapshot:
+      "- 类型：`string`；必填：否；默认值：无\n- 作用：租约表快照文件。进程重启后先按快照重新下发，再恢复正常学习，避免重启窗口内路由缺失。\n- 行为：写入采用先写临时文件再重命名，崩溃不会截断已有快照。",
+    reconcile_interval:
+      "- 类型：`duration`；必填：否；默认值：`5m`\n- 作用：与 GoBGP 实际 RIB 对账的周期。\n- 行为：按归属标识认领本实例的路径，补推缺失项并撤销孤儿项；GoBGP 重启后依靠它自愈。\n- 约束：最小 5s。",
+    cleanup_on_shutdown:
+      "- 类型：`bool`；必填：否；默认值：`true`\n- 作用：退出时撤销本实例下发的全部路由。\n- 建议：希望路由跨重启保持、避免抖动时设为 `false`，改由快照与对账恢复。",
+    identifier:
+      "- 类型：`integer`；必填：否；默认值：由插件 `tag` 派生\n- 作用：标记路由归属，用于对账时识别本实例下发的路径。\n- 约束：同一张 BGP 表上的多个 `bgp_route` 实例必须使用不同标识。",
+    persistent:
+      "- 类型：`object`；必填：否；默认值：无\n- 作用：定义不参与 TTL 到期的常驻地址。",
+    "persistent.ips":
+      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：常驻注入的 IP 地址列表，每行一项。",
+  },
 } as const satisfies Record<string, Record<string, string>>;
