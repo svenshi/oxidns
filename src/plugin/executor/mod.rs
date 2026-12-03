@@ -32,6 +32,8 @@ pub use crate::plugin::executor::sequence::chain::ExecutorNext;
 
 #[cfg(feature = "plugin-arbitrary")]
 pub mod arbitrary;
+#[cfg(feature = "plugin-bgp-route")]
+pub mod bgp_route;
 pub mod black_hole;
 pub mod cache;
 #[cfg(feature = "plugin-client-ip-from-ecs")]
@@ -48,6 +50,8 @@ pub mod edns_filter;
 pub mod fallback;
 pub mod forward;
 pub mod forward_edns0opt;
+#[cfg(feature = "plugin-bgp-route")]
+pub(crate) mod gobgp;
 pub mod hosts;
 #[cfg(feature = "plugin-http-request")]
 pub mod http_request;
