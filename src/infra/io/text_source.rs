@@ -115,12 +115,13 @@ impl<'a> TextSource<'a> {
     /// Scan inline values and then every physical file line, skipping files
     /// that fail to open.
     ///
-    /// Missing or unreadable files are reported in the returned list instead
-    /// of aborting the scan; callers decide how to surface them. Content and
-    /// read errors, and visitor errors, still abort the scan so per-line
-    /// diagnostics stay precise. Because each call re-opens files, callers
-    /// that scan multiple times must treat the result as an availability hint
-    /// rather than a guarantee across scans.
+    /// Files that fail to open are reported in the returned list instead of
+    /// aborting the scan; callers decide how to surface them. Each file is
+    /// reported at most once, even if listed multiple times. Content and read
+    /// errors, and visitor errors, still abort the scan so per-line diagnostics
+    /// stay precise. Because each call re-opens files, callers that scan
+    /// multiple times must treat the result as an availability hint rather than
+    /// a guarantee across scans.
     pub(crate) fn scan_tolerant<E, F>(
         &self,
         classifier: &LineClassifier<'_>,
@@ -132,7 +133,7 @@ impl<'a> TextSource<'a> {
         visit_inline(self.inline_field, self.inline, classifier, &mut visitor)?;
 
         let mut buffer = String::with_capacity(256);
-        let mut skipped = Vec::new();
+        let mut skipped: Vec<SkippedTextFile> = Vec::new();
         for path in self.files {
             if path.trim().is_empty() {
                 continue;
@@ -140,10 +141,13 @@ impl<'a> TextSource<'a> {
             let file = match File::open(path) {
                 Ok(file) => file,
                 Err(source) => {
-                    skipped.push(SkippedTextFile {
-                        path: PathBuf::from(path),
-                        reason: source.to_string(),
-                    });
+                    let path = PathBuf::from(path);
+                    if !skipped.iter().any(|existing| existing.path == path) {
+                        skipped.push(SkippedTextFile {
+                            path,
+                            reason: source.to_string(),
+                        });
+                    }
                     continue;
                 }
             };
@@ -159,7 +163,7 @@ impl<'a> TextSource<'a> {
     /// then covers exactly the same input, keeping multi-pass consumers
     /// consistent. A file that disappears after this call still aborts later
     /// scans, matching the fingerprint-change protection. Returns the session
-    /// plus the files that were skipped at open time.
+    /// plus the files that were skipped at open time, each file at most once.
     ///
     /// Only feature-enabled consumers use this today; keep it available to the
     /// always-compiled test suite and to future tolerant replay callers.
@@ -176,7 +180,7 @@ impl<'a> TextSource<'a> {
             .map(String::as_str)
             .filter(|path| !path.trim().is_empty())
             .collect::<Vec<_>>();
-        let mut skipped = Vec::new();
+        let mut skipped: Vec<SkippedTextFile> = Vec::new();
         let files = if paths.len() <= 1 {
             let mut opened = Vec::with_capacity(paths.len());
             for path in paths {
@@ -187,10 +191,12 @@ impl<'a> TextSource<'a> {
                         fingerprint: None,
                     }),
                     Err(TextScanError::Open { path, source }) => {
-                        skipped.push(SkippedTextFile {
-                            path,
-                            reason: source.to_string(),
-                        });
+                        if !skipped.iter().any(|existing| existing.path == path) {
+                            skipped.push(SkippedTextFile {
+                                path,
+                                reason: source.to_string(),
+                            });
+                        }
                     }
                     Err(error) => return Err(error),
                 }
@@ -204,10 +210,12 @@ impl<'a> TextSource<'a> {
                 match open_file(path) {
                     Ok(file) => drop(file),
                     Err(TextScanError::Open { path, source }) => {
-                        skipped.push(SkippedTextFile {
-                            path,
-                            reason: source.to_string(),
-                        });
+                        if !skipped.iter().any(|existing| existing.path == path) {
+                            skipped.push(SkippedTextFile {
+                                path,
+                                reason: source.to_string(),
+                            });
+                        }
                         continue;
                     }
                     Err(error) => return Err(error),
@@ -843,6 +851,21 @@ mod tests {
     }
 
     #[test]
+    fn tolerant_scan_reports_repeated_missing_file_once() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("missing.txt").display().to_string();
+        let files = vec![missing.clone(), missing.clone()];
+        let source = TextSource::new("rules", &[], &files);
+
+        let skipped = source
+            .scan_tolerant(&LineClassifier::default(), |_| Ok::<_, String>(()))
+            .unwrap();
+
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].path, PathBuf::from(&missing));
+    }
+
+    #[test]
     fn tolerant_scan_still_aborts_on_consumer_errors() {
         let inline = vec!["bad".to_string()];
         let source = TextSource::new("rules", &inline, &[]);
@@ -878,6 +901,19 @@ mod tests {
                 .unwrap();
             assert_eq!(lines, vec!["first"]);
         }
+    }
+
+    #[test]
+    fn tolerant_replay_reports_repeated_missing_file_once() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("missing.txt").display().to_string();
+        let files = vec![missing.clone(), missing.clone()];
+        let source = TextSource::new("rules", &[], &files);
+
+        let (_session, skipped) = source.open_replay_tolerant().unwrap();
+
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].path, PathBuf::from(&missing));
     }
 
     #[test]
