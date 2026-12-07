@@ -7247,7 +7247,7 @@ async fn test_edns_filter_upstream_scopes_and_composition() -> Result<()> {
 }
 
 #[tokio::test]
-async fn test_forward_drops_provider_bogus_answer_and_falls_back() -> Result<()> {
+async fn test_forward_drops_bogus_answer_and_falls_back() -> Result<()> {
     let bogus_socket = UdpSocket::bind("127.0.0.1:0").await?;
     let bogus_addr = bogus_socket.local_addr()?;
     let good_socket = UdpSocket::bind("127.0.0.1:0").await?;
@@ -7256,16 +7256,11 @@ async fn test_forward_drops_provider_bogus_answer_and_falls_back() -> Result<()>
     let yaml = format!(
         r#"
 plugins:
-  - tag: reserved_ips
-    type: ip_set
-    args:
-      ips:
-        - "0.0.0.0/8"
   - tag: bogus_forward
     type: forward
     args:
       bogus_answer_ips:
-        - "$reserved_ips"
+        - "0.0.0.0/8"
       upstreams: [{{addr: 'udp://{bogus_addr}'}}]
   - tag: good_forward
     type: forward

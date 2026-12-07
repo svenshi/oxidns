@@ -379,16 +379,12 @@ export const enUSPluginDefined = {
         bogus_answer_ips: {
           label: "Bogus answer addresses",
           description:
-            "Rule list with single IPs, CIDRs, $ip_set references, and rule files: any matching A/AAAA in the answer section discards that upstream response; leave empty to disable.",
+            "Accepts IPs, CIDRs, and rule files. Any matching A/AAAA in the answer section discards the entire reply. One upstream is queried by default. Increase concurrency to query multiple upstreams together.",
           example: "0.0.0.0/8",
         },
-        "bogus_answer_ips.$provider_ref": {
-          label: "Reference provider",
-          example: "reserved_ips",
-        },
-        "bogus_answer_ips.$input": {
+        "bogus_answer_ips[]": {
           label: "Enter value",
-          example: "0.0.0.0/8",
+          example: "0.0.0.0",
         },
         upstreams: {
           label: "upstream list",
@@ -519,9 +515,9 @@ export const enUSPluginDefined = {
           forward_query_total:
             "The total number of queries initiated by the forwarding executor.",
           forward_success_total:
-            "The total number of queries that successfully obtained a response from the upstream.",
+            "The number of forward queries that selected a DNS response.",
           forward_error_total:
-            "The total number of queries for which the upstream returned an error or could not get a response.",
+            "The number of forward queries that failed to select a DNS response.",
           forward_timeout_total:
             "The total number of queries that did not receive a response from the upstream due to timeout.",
           forward_incomplete_alias_selected_total:
@@ -535,7 +531,7 @@ export const enUSPluginDefined = {
           forward_upstream_query_total:
             "The total number of requests made to this upstream.",
           forward_upstream_success_total:
-            "The number of successful responses returned by this upstream.",
+            "The number of DNS responses received from this upstream, including responses discarded by the forwarder.",
           forward_upstream_error_total:
             "The number of times this upstream request failed.",
           forward_upstream_timeout_total:

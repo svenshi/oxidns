@@ -108,11 +108,6 @@ impl ForwardMetrics {
     }
 
     #[inline]
-    pub(super) fn record_bogus_answer(&self, count: u64) {
-        self.bogus_answer_total.fetch_add(count, Ordering::Relaxed);
-    }
-
-    #[inline]
     fn record_latency(&self, start_ms: u64) {
         let elapsed = AppClock::elapsed_millis().saturating_sub(start_ms);
         self.latency_count.fetch_add(1, Ordering::Relaxed);
@@ -148,7 +143,8 @@ impl ForwardMetrics {
 
     /// Count one upstream response discarded by `bogus_answer_ips`.
     #[inline]
-    pub(super) fn record_upstream_bogus(&self, idx: usize) {
+    pub(super) fn record_bogus_answer(&self, idx: usize) {
+        self.bogus_answer_total.fetch_add(1, Ordering::Relaxed);
         if let Some(up) = self.upstreams.get(idx) {
             up.bogus_total.fetch_add(1, Ordering::Relaxed);
         }
@@ -174,13 +170,13 @@ impl MetricSource for ForwardMetrics {
         ));
         sink.emit(MetricSample::counter(
             "forward_success_total",
-            "Total successful forward queries.",
+            "Total forward queries that selected a DNS response.",
             &labels,
             self.success_total.load(Ordering::Relaxed),
         ));
         sink.emit(MetricSample::counter(
             "forward_error_total",
-            "Total failed forward queries.",
+            "Total forward queries that failed to select a DNS response.",
             &labels,
             self.error_total.load(Ordering::Relaxed),
         ));
@@ -228,7 +224,7 @@ impl MetricSource for ForwardMetrics {
             ));
             sink.emit(MetricSample::counter(
                 "forward_upstream_success_total",
-                "Total successful responses from this upstream.",
+                "Total DNS responses received from this upstream, including responses discarded by the forwarder.",
                 &labels,
                 up.success_total.load(Ordering::Relaxed),
             ));
@@ -312,9 +308,9 @@ mod tests {
             "forward-test".to_string(),
             vec!["u0".to_string(), "u1".to_string()],
         );
-        metrics.record_upstream_bogus(0);
-        metrics.record_upstream_bogus(0);
-        metrics.record_upstream_bogus(1);
+        metrics.record_bogus_answer(0);
+        metrics.record_bogus_answer(0);
+        metrics.record_bogus_answer(1);
 
         let mut sink = CollectSink::default();
         metrics.collect(&mut sink);

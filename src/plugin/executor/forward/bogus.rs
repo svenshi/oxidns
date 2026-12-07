@@ -1,103 +1,54 @@
 // SPDX-FileCopyrightText: 2025 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Upstream answer filtering for `bogus_answer_ips`.
+//! Upstream answer filtering for bogus_answer_ips.
 //!
-//! The filter runs before response classification and selection: an answer
-//! with any A/AAAA address matching the configured rules is discarded whole,
-//! so it never becomes a candidate, vote, or ranking entry.
+//! Filtering runs before response classification and selection. A matching
+//! A or AAAA answer address causes the upstream response to be discarded.
 
 use std::net::IpAddr;
-use std::sync::Arc;
+
+use serde_yaml_ng::Value;
 
 use crate::core::rule_matcher::IpPrefixMatcher;
 use crate::infra::error::{DnsError, Result};
-use crate::plugin::PluginInitContext;
-use crate::plugin::matcher::rules::{
-    parse_ip_rules_and_set_tags, parse_rule_list, provider_dependency_specs,
-    provider_tags_from_rules,
-};
-use crate::plugin::provider::Provider;
+use crate::plugin::matcher::rules::{compile_ip_rules, visit_rule_list};
 use crate::proto::Message;
 
-/// Configuration field owned by the `forward` plugin.
-pub(super) const BOGUS_ANSWER_IPS_FIELD: &str = "bogus_answer_ips";
+const BOGUS_ANSWER_IPS_FIELD: &str = "bogus_answer_ips";
+const FIELD_PATH: &str = "args.bogus_answer_ips";
 
-/// Compiled matcher for upstream answers that must be discarded.
-///
-/// Disabled by default: without configuration the filter is a no-op and the
-/// hot path pays a single boolean check.
 #[derive(Debug, Default)]
 pub(super) struct BogusAnswerFilter {
-    ip_rules: IpPrefixMatcher,
-    ip_set_tags: Vec<String>,
-    ip_sets: Vec<Arc<dyn Provider>>,
-    enabled: bool,
+    ip_rules: Option<IpPrefixMatcher>,
 }
 
 impl BogusAnswerFilter {
-    /// Build the filter from the raw `bogus_answer_ips` configuration value.
-    ///
-    /// Inline rules and `&file` sources are compiled here. `$ip_set` tags are
-    /// recorded and resolved in [`init`](Self::init), once the provider
-    /// registry is available.
-    pub(super) fn from_value(value: Option<&serde_yaml_ng::Value>, tag: &str) -> Result<Self> {
+    /// Compile inline rules and load rule files at startup.
+    pub(super) fn from_value(value: Option<&Value>, tag: &str) -> Result<Self> {
         let Some(value) = value else {
             return Ok(Self::default());
         };
 
-        let rules = parse_rule_list(BOGUS_ANSWER_IPS_FIELD, value.clone())?;
-        let (ip_rules, ip_set_tags) = parse_ip_rules_and_set_tags(rules, BOGUS_ANSWER_IPS_FIELD)?;
-        if !ip_rules.has_v4_rules() && !ip_rules.has_v6_rules() && ip_set_tags.is_empty() {
-            return Err(DnsError::plugin(format!(
-                "forward plugin '{}' field '{}' requires at least one IP rule or ip_set tag",
-                tag, BOGUS_ANSWER_IPS_FIELD
-            )));
+        let rules = ConfiguredRules::parse(value, tag)?;
+        let ip_rules = compile_ip_rules(&rules.inline, &rules.files, BOGUS_ANSWER_IPS_FIELD)?;
+        if !ip_rules.has_v4_rules() && !ip_rules.has_v6_rules() {
+            return Err(empty_rules_error(tag));
         }
 
         Ok(Self {
-            ip_rules,
-            ip_set_tags,
-            ip_sets: Vec::new(),
-            enabled: true,
+            ip_rules: Some(ip_rules),
         })
     }
 
-    /// Resolve `$ip_set` references and validate their matching capability.
-    ///
-    /// Must be called from the owning forwarder's `Plugin::init`, after the
-    /// dependency graph guarantees the providers exist.
-    pub(super) fn init(&mut self, context: &PluginInitContext<'_>, tag: &str) -> Result<()> {
-        if !self.enabled {
-            return Ok(());
-        }
-
-        let mut ip_sets = Vec::with_capacity(self.ip_set_tags.len());
-        for (idx, provider_tag) in self.ip_set_tags.iter().enumerate() {
-            let field = format!("args.{BOGUS_ANSWER_IPS_FIELD}[{idx}]");
-            ip_sets.push(context.provider(&field, provider_tag)?);
-        }
-        ensure_ip_capable_providers(&ip_sets, &self.ip_set_tags, tag)?;
-        self.ip_sets = ip_sets;
-        Ok(())
-    }
-
-    /// Return the first answer address matching the bogus rules, if any.
-    ///
-    /// Only the answer section is inspected. The search short-circuits on the
-    /// first hit and does not allocate.
+    /// Return the first matching address in the answer section, if any.
     pub(super) fn bogus_answer_ip(&self, response: &Message) -> Option<IpAddr> {
-        if !self.enabled {
-            return None;
-        }
+        let ip_rules = self.ip_rules.as_ref()?;
         response
             .answers()
             .iter()
             .filter_map(|record| record.ip_addr())
-            .find(|ip| {
-                self.ip_rules.contains_ip(*ip)
-                    || self.ip_sets.iter().any(|set| set.contains_ip(*ip))
-            })
+            .find(|ip| ip_rules.contains_ip(*ip))
     }
 
     #[cfg(test)]
@@ -106,77 +57,61 @@ impl BogusAnswerFilter {
     }
 }
 
-/// Validate that every `$ip_set` provider can answer IP membership queries.
-fn ensure_ip_capable_providers(
-    providers: &[Arc<dyn Provider>],
-    tags: &[String],
-    tag: &str,
-) -> Result<()> {
-    for (idx, provider) in providers.iter().enumerate() {
-        if !provider.supports_ip_matching() {
-            let provider_tag = tags.get(idx).map(String::as_str).unwrap_or("<unknown>");
-            return Err(DnsError::plugin(format!(
-                "forward plugin '{}' field '{}' requires provider '{}' to support IP matching",
-                tag, BOGUS_ANSWER_IPS_FIELD, provider_tag
-            )));
-        }
-    }
-    Ok(())
+#[derive(Default)]
+struct ConfiguredRules {
+    inline: Vec<String>,
+    files: Vec<String>,
 }
 
-/// Extract `$ip_set` tags without opening files, for dependency declaration.
-pub(super) fn dependency_specs(
-    args: Option<&serde_yaml_ng::Value>,
-) -> Vec<crate::plugin::dependency::DependencySpec> {
-    let Some(value) = args.and_then(|args| args.get(BOGUS_ANSWER_IPS_FIELD)) else {
-        return Vec::new();
-    };
-    let Ok(rules) = parse_rule_list(BOGUS_ANSWER_IPS_FIELD, value.clone()) else {
-        return Vec::new();
-    };
-    provider_dependency_specs("args.bogus_answer_ips", provider_tags_from_rules(&rules))
+impl ConfiguredRules {
+    fn parse(value: &Value, tag: &str) -> Result<Self> {
+        let mut rules = Self::default();
+        visit_rule_list(FIELD_PATH, value, |index, token| {
+            let error = |detail: &str| {
+                let field = match index {
+                    Some(index) => format!("{FIELD_PATH}[{index}]"),
+                    None => FIELD_PATH.to_owned(),
+                };
+                DnsError::plugin(format!("forward plugin '{tag}' field '{field}': {detail}"))
+            };
+            if token.starts_with('$') {
+                return Err(error(
+                    "provider references are unsupported; use IP/CIDR rules or an '&file'",
+                ));
+            }
+            if let Some(path) = token.strip_prefix('&') {
+                let path = path.trim();
+                if path.is_empty() {
+                    return Err(error("missing rule file path after '&'"));
+                }
+                rules.files.push(path.to_owned());
+            } else if !token.starts_with('#') {
+                IpPrefixMatcher::classify_rule(token)
+                    .map_err(|cause| error(&format!("invalid IP rule '{token}': {cause}")))?;
+                rules.inline.push(token.to_owned());
+            }
+            Ok(())
+        })?;
+        if rules.inline.is_empty() && rules.files.is_empty() {
+            return Err(empty_rules_error(tag));
+        }
+        Ok(rules)
+    }
+}
+
+fn empty_rules_error(tag: &str) -> DnsError {
+    DnsError::plugin(format!(
+        "forward plugin '{tag}' field '{BOGUS_ANSWER_IPS_FIELD}' requires at least one IP rule"
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use std::sync::Arc;
 
     use super::*;
     use crate::proto::rdata::{A, AAAA};
     use crate::proto::{DNSClass, Message, Name, Question, RData, Record, RecordType};
-
-    #[derive(Debug)]
-    struct FakeProvider {
-        supports_ip: bool,
-        hits: Vec<IpAddr>,
-    }
-
-    #[async_trait::async_trait]
-    impl crate::plugin::Plugin for FakeProvider {
-        fn tag(&self) -> &str {
-            "fake_provider"
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl crate::plugin::provider::Provider for FakeProvider {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-
-        fn contains_ip(&self, ip: IpAddr) -> bool {
-            self.hits.contains(&ip)
-        }
-
-        fn supports_ip_matching(&self) -> bool {
-            self.supports_ip
-        }
-
-        async fn reload(&self) -> crate::infra::error::Result<()> {
-            Ok(())
-        }
-    }
 
     fn filter(raw: &str) -> BogusAnswerFilter {
         let value =
@@ -208,14 +143,12 @@ mod tests {
     #[test]
     fn default_filter_is_disabled_and_matches_nothing() {
         let filter = BogusAnswerFilter::default();
-        assert!(!filter.enabled);
         assert!(!filter.is_bogus(&response_with_ips(&[IpAddr::from(Ipv4Addr::UNSPECIFIED)])));
     }
 
     #[test]
     fn string_value_splits_on_commas_and_whitespace() {
         let filter = filter("\"0.0.0.0/8, 127.0.0.0/8  ::1/128\"");
-        assert!(filter.enabled);
         assert!(filter.is_bogus(&response_with_ips(&[IpAddr::from(Ipv4Addr::UNSPECIFIED)])));
         assert!(
             filter.is_bogus(&response_with_ips(&[IpAddr::from(Ipv4Addr::new(
@@ -289,10 +222,14 @@ mod tests {
     }
 
     #[test]
-    fn provider_tags_are_recorded_for_later_resolution() {
-        let filter = filter("- $reserved_ips\n- 0.0.0.0/8\n");
-        assert_eq!(filter.ip_set_tags, vec!["reserved_ips".to_string()]);
-        assert!(filter.ip_sets.is_empty());
+    fn provider_reference_is_rejected_even_with_a_valid_rule() {
+        let value: Value = serde_yaml_ng::from_str("[0.0.0.0/8, '$reserved_ips']").unwrap();
+        let err = BogusAnswerFilter::from_value(Some(&value), "forward-test").unwrap_err();
+        assert!(err.to_string().contains("args.bogus_answer_ips[1]"));
+        assert!(
+            err.to_string()
+                .contains("provider references are unsupported")
+        );
     }
 
     #[test]
@@ -308,10 +245,7 @@ mod tests {
         let value = serde_yaml_ng::Value::String(" , ".to_string());
         let err = BogusAnswerFilter::from_value(Some(&value), "forward-test")
             .expect_err("empty rule list must be rejected");
-        assert!(
-            err.to_string()
-                .contains("requires at least one IP rule or ip_set tag")
-        );
+        assert!(err.to_string().contains("requires at least one IP rule"));
         assert!(
             err.to_string()
                 .contains("forward plugin 'forward-test' field 'bogus_answer_ips'")
@@ -324,60 +258,5 @@ mod tests {
         let err = BogusAnswerFilter::from_value(Some(&value), "forward-test")
             .expect_err("numeric rule must be rejected");
         assert!(err.to_string().contains("bogus_answer_ips[0]"));
-    }
-
-    #[test]
-    fn dependency_specs_skip_files_and_extract_tags() {
-        let args = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(
-            "bogus_answer_ips:\n  - $reserved_ips\n  - \"&/missing/rules.txt\"\n  - 0.0.0.0/8\n",
-        )
-        .expect("yaml");
-        let specs = dependency_specs(Some(&args));
-        assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].field, "args.bogus_answer_ips[0]");
-        assert_eq!(specs[0].target_tag, "reserved_ips");
-    }
-
-    #[test]
-    fn provider_hits_discard_the_response() {
-        let mut filter = filter("- $reserved_ips\n- 0.0.0.0/8\n");
-        filter.ip_sets = vec![Arc::new(FakeProvider {
-            supports_ip: true,
-            hits: vec![IpAddr::from(Ipv4Addr::new(192, 0, 2, 9))],
-        })];
-
-        assert!(
-            filter.is_bogus(&response_with_ips(&[IpAddr::from(Ipv4Addr::new(
-                192, 0, 2, 9
-            ))]))
-        );
-        assert!(
-            !filter.is_bogus(&response_with_ips(&[IpAddr::from(Ipv4Addr::new(
-                192, 0, 2, 1
-            ))]))
-        );
-    }
-
-    #[test]
-    fn non_ip_provider_is_rejected() {
-        let providers = vec![Arc::new(FakeProvider {
-            supports_ip: false,
-            hits: Vec::new(),
-        }) as Arc<dyn crate::plugin::provider::Provider>];
-        let tags = vec!["plain_set".to_string()];
-
-        let err = ensure_ip_capable_providers(&providers, &tags, "forward-test")
-            .expect_err("non-IP provider must be rejected");
-        assert!(
-            err.to_string()
-                .contains("requires provider 'plain_set' to support IP matching")
-        );
-    }
-
-    #[test]
-    fn dependency_specs_are_empty_without_field() {
-        let args = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("upstreams: []").expect("yaml");
-        assert!(dependency_specs(Some(&args)).is_empty());
-        assert!(dependency_specs(None).is_empty());
     }
 }

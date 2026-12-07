@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::bogus::BogusAnswerFilter;
 use super::is_timeout_error;
@@ -44,9 +44,8 @@ impl Plugin for SingleDnsForwarder {
         self.tag.as_str()
     }
 
-    async fn init(&mut self, context: &crate::plugin::PluginInitContext<'_>) -> Result<()> {
+    async fn init(&mut self, _context: &crate::plugin::PluginInitContext<'_>) -> Result<()> {
         info!("DNS SingleDnsForwarder initialized tag: {}", self.tag);
-        self.bogus.init(context, &self.tag)?;
         register_metric_source(self.metrics.clone())
     }
 
@@ -68,26 +67,20 @@ impl Executor for SingleDnsForwarder {
                     // The upstream did respond, so keep its success/latency
                     // counters, but the answer itself is unusable.
                     self.metrics.record_upstream_success(0, start_ms);
-                    self.metrics.record_bogus_answer(1);
-                    self.metrics.record_upstream_bogus(0);
+                    self.metrics.record_bogus_answer(0);
                     self.metrics.record_error(start_ms, false);
-                    let (qname, qtype) = match context.request.first_question() {
-                        Some(question) => (
-                            question.name().normalized().to_string(),
-                            format!("{:?}", question.qtype()),
-                        ),
-                        None => ("<none>".to_string(), "<none>".to_string()),
-                    };
-                    let detail = format!(
-                        "forward plugin '{}' discarded bogus answer from upstream '{}' for qname {} qtype {} answer {}",
-                        self.tag,
-                        self.upstream.connection_info().raw_addr,
-                        qname,
-                        qtype,
-                        bogus_ip
+                    let upstream = &self.upstream.connection_info().raw_addr;
+                    debug!(
+                        plugin_tag = %self.tag,
+                        %upstream,
+                        question = ?context.request.first_question(),
+                        answer_ip = %bogus_ip,
+                        "discarded bogus answer"
                     );
-                    warn!("{}", detail);
-                    return Err(DnsError::plugin(detail));
+                    return Err(DnsError::plugin(format!(
+                        "forward plugin '{}' discarded bogus answer from upstream '{}'",
+                        self.tag, upstream
+                    )));
                 }
                 context.set_response(res);
                 self.metrics.record_success(start_ms);

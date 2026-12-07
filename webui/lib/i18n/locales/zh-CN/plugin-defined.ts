@@ -340,16 +340,12 @@ export const zhCNPluginDefined = {
         bogus_answer_ips: {
           label: "虚假应答地址",
           description:
-            "规则列表形式：支持单个 IP、CIDR、$ip_set 引用与规则文件；answer 中任一 A/AAAA 命中即丢弃该上游应答；留空表示关闭。",
+            "支持单个 IP、CIDR 和规则文件。Answer 区任一 A/AAAA 命中就丢弃整份应答。默认每次查询一个上游，多上游竞争需要提高并发上游数。",
           example: "0.0.0.0/8",
         },
-        "bogus_answer_ips.$provider_ref": {
-          label: "引用 provider",
-          example: "reserved_ips",
-        },
-        "bogus_answer_ips.$input": {
+        "bogus_answer_ips[]": {
           label: "输入值",
-          example: "0.0.0.0/8",
+          example: "0.0.0.0",
         },
         upstreams: {
           label: "上游列表",
@@ -473,8 +469,8 @@ export const zhCNPluginDefined = {
         },
         help: {
           forward_query_total: "转发执行器发起的查询总数。",
-          forward_success_total: "成功获得上游响应的查询总数。",
-          forward_error_total: "上游返回错误或无法获得响应的查询总数。",
+          forward_success_total: "选出 DNS 应答的转发查询总数。",
+          forward_error_total: "未能选出 DNS 应答的转发查询总数。",
           forward_timeout_total: "因超时未得到上游响应的查询总数。",
           forward_incomplete_alias_selected_total:
             "并发选择模式（balanced、prefer_positive、consensus）将不完整的 CNAME 别名响应作为最佳结果选中的次数；单上游与 fastest 模式不统计。",
@@ -483,7 +479,8 @@ export const zhCNPluginDefined = {
           forward_latency_count: "纳入延迟统计的已完成查询数。",
           forward_latency_sum_ms: "所有已完成转发查询的总延迟（毫秒）。",
           forward_upstream_query_total: "向该上游发起的请求总数。",
-          forward_upstream_success_total: "该上游返回成功响应的次数。",
+          forward_upstream_success_total:
+            "收到该上游 DNS 应答的次数，包括被过滤丢弃的应答。",
           forward_upstream_error_total: "该上游请求失败的次数。",
           forward_upstream_timeout_total: "该上游请求超时的次数。",
           forward_upstream_bogus_total:

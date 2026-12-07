@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: 2025 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::net::IpAddr;
 use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::task::{JoinError, JoinSet};
-use tracing::{Level, debug, event_enabled};
+use tracing::debug;
 
 use super::bogus::BogusAnswerFilter;
 use super::is_timeout_error;
@@ -65,8 +64,6 @@ pub(super) struct SelectionOutcome {
     /// Responses discarded because an answer address matched
     /// `bogus_answer_ips`.
     pub(super) bogus_dropped: usize,
-    /// First matching address, used to report which address was rejected.
-    pub(super) bogus_answer_ip: Option<IpAddr>,
 }
 
 #[derive(Debug)]
@@ -86,7 +83,6 @@ struct SelectionState<'a> {
     nxdomain_votes: usize,
     nodata_votes: usize,
     bogus_dropped: usize,
-    bogus_answer_ip: Option<IpAddr>,
 }
 
 impl<'a> SelectionState<'a> {
@@ -111,7 +107,6 @@ impl<'a> SelectionState<'a> {
             nxdomain_votes: 0,
             nodata_votes: 0,
             bogus_dropped: 0,
-            bogus_answer_ip: None,
         }
     }
 
@@ -125,26 +120,14 @@ impl<'a> SelectionState<'a> {
         };
 
         self.bogus_dropped += 1;
-        self.metrics.record_upstream_bogus(idx);
-        if self.bogus_answer_ip.is_none() {
-            self.bogus_answer_ip = Some(ip);
-        }
-        // Per-drop logging is debug-only. Avoid building qname/qtype strings
-        // when the level is disabled: bogus answers can be a high-frequency
-        // path, and the two allocations below are otherwise paid for nothing.
-        if event_enabled!(Level::DEBUG) {
-            let (qname, qtype) = match self.question {
-                Some(question) => (
-                    question.name().normalized().to_string(),
-                    format!("{:?}", question.qtype()),
-                ),
-                None => ("<none>".to_string(), "<none>".to_string()),
-            };
-            debug!(
-                "forward plugin '{}' discarded bogus answer from upstream[{}] for qname {} qtype {} answer {}",
-                self.metrics.tag, idx, qname, qtype, ip
-            );
-        }
+        self.metrics.record_bogus_answer(idx);
+        debug!(
+            plugin_tag = %self.metrics.tag,
+            upstream_index = idx,
+            question = ?self.question,
+            answer_ip = %ip,
+            "discarded bogus answer"
+        );
         true
     }
 
@@ -215,7 +198,6 @@ impl<'a> SelectionState<'a> {
             last_error: self.last_error,
             timed_out: self.last_timeout,
             bogus_dropped: self.bogus_dropped,
-            bogus_answer_ip: self.bogus_answer_ip,
         }
     }
 
@@ -225,7 +207,6 @@ impl<'a> SelectionState<'a> {
             last_error: None,
             timed_out: false,
             bogus_dropped: self.bogus_dropped,
-            bogus_answer_ip: self.bogus_answer_ip,
         }
     }
 
@@ -235,7 +216,6 @@ impl<'a> SelectionState<'a> {
             last_error: None,
             timed_out: false,
             bogus_dropped: self.bogus_dropped,
-            bogus_answer_ip: self.bogus_answer_ip,
         }
     }
 
@@ -295,7 +275,6 @@ async fn select_fastest(
                     last_error: None,
                     timed_out: false,
                     bogus_dropped: state.bogus_dropped,
-                    bogus_answer_ip: state.bogus_answer_ip,
                 };
             }
             Ok((_, Err(err))) => state.record_error(err),

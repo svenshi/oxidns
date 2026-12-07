@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2025 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::net::IpAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -20,7 +19,7 @@ use crate::infra::network::upstream::Upstream;
 use crate::infra::observability::metrics::{register_metric_source, unregister_metric_source};
 use crate::plugin::Plugin;
 use crate::plugin::executor::{ExecStep, Executor};
-use crate::proto::{Message, Question};
+use crate::proto::Message;
 
 #[derive(Debug)]
 pub(super) struct ConcurrentForwarder {
@@ -48,9 +47,8 @@ impl Plugin for ConcurrentForwarder {
         self.tag.as_str()
     }
 
-    async fn init(&mut self, context: &crate::plugin::PluginInitContext<'_>) -> Result<()> {
+    async fn init(&mut self, _context: &crate::plugin::PluginInitContext<'_>) -> Result<()> {
         info!("DNS ConcurrentForwarder initialized tag: {}", self.tag);
-        self.bogus.init(context, &self.tag)?;
         register_metric_source(self.metrics.clone())
     }
 
@@ -66,10 +64,6 @@ impl Executor for ConcurrentForwarder {
     async fn execute(&self, context: &mut DnsContext) -> Result<ExecStep> {
         let start_ms = self.metrics.record_query_start();
         let outcome = self.query_upstreams(context.request.clone()).await;
-        if outcome.bogus_dropped > 0 {
-            self.metrics
-                .record_bogus_answer(outcome.bogus_dropped as u64);
-        }
         if let Some(selected) = outcome.selected {
             if selected.disposition == Some(ResponseDisposition::IncompleteAlias) {
                 self.metrics.record_incomplete_alias_selected();
@@ -80,29 +74,26 @@ impl Executor for ConcurrentForwarder {
         }
 
         let err = match (outcome.last_error, outcome.bogus_dropped) {
-            // A transport error is the primary cause. When bogus answers were
-            // also dropped, append a short summary so the default warn log
-            // does not hide that pollution participated in the failure.
+            // Preserve the transport error and summarize any policy drops.
             (Some(last_error), dropped) if dropped > 0 => format!(
-                "{}; also dropped {} bogus answer{} {}",
-                last_error,
-                dropped,
-                if dropped > 1 { "s" } else { "" },
-                bogus_context(outcome.bogus_answer_ip, context.request.first_question())
+                "{last_error}; also dropped {dropped} bogus answer{}",
+                if dropped > 1 { "s" } else { "" }
             ),
             (Some(last_error), _) => last_error,
-            (None, dropped) if dropped > 0 => format!(
-                "all responses contained bogus addresses ({} dropped) {}",
-                dropped,
-                bogus_context(outcome.bogus_answer_ip, context.request.first_question())
-            ),
+            (None, dropped) if dropped > 0 => {
+                format!("all responses contained bogus addresses ({dropped} dropped)")
+            }
             (None, _) => "no upstream response".to_string(),
         };
         self.metrics.record_error(start_ms, outcome.timed_out);
-        warn!(
-            "forward plugin '{}' failed across all concurrent upstreams: {}",
-            self.tag, err
-        );
+        // Policy drops can be recovered by another branch. The entry point
+        // reports an error if the DNS request ultimately fails.
+        if outcome.bogus_dropped == 0 {
+            warn!(
+                "forward plugin '{}' failed across all concurrent upstreams: {}",
+                self.tag, err
+            );
+        }
         Err(DnsError::plugin(format!(
             "forward plugin '{}' failed across all concurrent upstreams: {}",
             self.tag, err
@@ -128,7 +119,6 @@ impl ConcurrentForwarder {
                 last_error: Some("no upstream configured".to_string()),
                 timed_out: false,
                 bogus_dropped: 0,
-                bogus_answer_ip: None,
             };
         }
 
@@ -176,20 +166,4 @@ impl ConcurrentForwarder {
         )
         .await
     }
-}
-
-/// Context suffix for a bogus-drop failure message: question identity and the
-/// first answer address that matched `bogus_answer_ips`.
-fn bogus_context(bogus_ip: Option<IpAddr>, question: Option<&Question>) -> String {
-    let (qname, qtype) = match question {
-        Some(question) => (
-            question.name().normalized().to_string(),
-            format!("{:?}", question.qtype()),
-        ),
-        None => ("<none>".to_string(), "<none>".to_string()),
-    };
-    let answer = bogus_ip
-        .map(|ip| format!(" answer {}", ip))
-        .unwrap_or_default();
-    format!("for qname {} qtype {}{}", qname, qtype, answer)
 }

@@ -67,7 +67,7 @@ export const zhCNDocs = {
     response_selection:
       "- 类型：`string`；必填：否；默认值：`balanced`\n- 可选值：`fastest`、`balanced`、`prefer_positive`、`consensus`\n- 作用：定义并发上游返回多个响应时的选择策略。\n- 运行影响：\n  - `fastest`：第一个成功返回的 DNS 响应胜出。\n  - `balanced`：正向响应立即胜出；负向响应会短暂等待可能的正向响应。\n  - `prefer_positive`：正向响应优先；负向响应需要等待本轮并发完成。\n  - `consensus`：正向响应优先；负向响应需要兼容结果确认。\n  - 命中 `bogus_answer_ips` 的应答会被提前丢弃，不参与以上任何策略。",
     bogus_answer_ips:
-      "- 类型：`string` 或 `array`；必填：否；默认值：关闭\n- 作用：定义虚假应答地址规则，使用标准 IP 规则列表语法。\n- 支持元素：\n  - 单个 IP\n  - CIDR\n  - `$ip_set` 引用\n  - `&规则文件`\n- 运行影响：\n  - answer 区任一 A/AAAA 命中即丢弃该上游应答，不参与 `response_selection` 竞争。\n  - 单上游与多上游都生效；全部上游都被丢弃时本次 `forward` 返回错误，可交给 `fallback` 接管。\n  - 丢弃后不会写入正负缓存。\n- 注意事项：部分上游用 `0.0.0.0` 作为广告拦截应答；如需保留该语义，不要启用或不要包含 `0.0.0.0/8`。",
+      "- 类型：`string` 或 `array`；必填：否；默认值：关闭\n- 支持单个 IP、CIDR 和 `&规则文件`。每个字符串可用逗号或空白分隔多条规则。\n- 启动或重载时，`forward` 校验内联规则并读取规则文件。省略字段可关闭过滤，`null` 和空规则列表会导致插件构建失败。\n- Answer 区任一 A/AAAA 命中就丢弃整份应答。丢弃的应答不会写入缓存。\n- 默认 `concurrent: 1` 每次只查询一个上游。配置两个上游和 `concurrent: 2` 后，两者可同时参与裁决。没有剩余候选时，`forward` 返回错误，可由 `fallback` 接管。\n- 部分上游用 `0.0.0.0` 表示预期的广告拦截。需要保留该行为时，请避开覆盖该地址的规则。",
     upstreams:
       "- 类型：`array`；必填：是；默认值：无\n- 作用：定义一个或多个上游目标。\n- 运行影响：\n  - 数组长度为 `1` 时使用单上游模式。\n  - 数组长度大于 `1` 时使用竞争式查询模式。",
     short_circuit:

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2025 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
+use serde_yaml_ng::Value;
 
 use super::selection::ResponseSelectionMode;
 use crate::config::types::PluginConfig;
@@ -27,10 +28,10 @@ pub struct ForwardConfig {
 
     /// IP rules identifying upstream answers that must be discarded.
     ///
-    /// Uses the standard IP rule-list syntax: a string
-    /// or list of strings containing single IPs, CIDRs, `$ip_set` provider
-    /// references, and `&file` rule files. Absent means the filter is disabled.
-    pub bogus_answer_ips: Option<serde_yaml_ng::Value>,
+    /// A string or list of strings containing IPs, CIDRs, and `&file` rule
+    /// files. Omit the field to disable filtering.
+    #[serde(default, deserialize_with = "deserialize_bogus_answer_ips")]
+    pub bogus_answer_ips: Option<Value>,
 
     /// List of upstream DNS servers
     pub upstreams: Vec<UpstreamConfig>,
@@ -38,6 +39,21 @@ pub struct ForwardConfig {
     /// Whether to stop the executor chain after a successful upstream response.
     #[serde(default)]
     pub short_circuit: bool,
+}
+
+fn deserialize_bogus_answer_ips<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Err(de::Error::custom(
+            "bogus_answer_ips must be a non-empty string or list; omit the field to disable filtering",
+        ));
+    }
+    Ok(Some(value))
 }
 
 pub(super) fn parse_forward_config(plugin_config: &PluginConfig) -> Result<ForwardConfig> {

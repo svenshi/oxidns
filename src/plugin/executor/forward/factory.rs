@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tracing::info;
 
-use super::bogus::{BogusAnswerFilter, dependency_specs};
+use super::bogus::BogusAnswerFilter;
 use super::concurrent::ConcurrentForwarder;
 use super::config::{
     MAX_CONCURRENT_QUERIES, make_default_upstream_config, parse_forward_config,
@@ -17,7 +17,6 @@ use super::single::SingleDnsForwarder;
 use crate::config::types::PluginConfig;
 use crate::infra::error::{DnsError, Result};
 use crate::infra::network::upstream::{ConnectionInfo, Upstream, UpstreamBuilder, UpstreamConfig};
-use crate::plugin::dependency::DependencySpec;
 use crate::plugin::{PluginFactory, UninitializedPlugin};
 use crate::plugin_factory;
 
@@ -27,10 +26,6 @@ use crate::plugin_factory;
 pub struct ForwardFactory;
 
 impl PluginFactory for ForwardFactory {
-    fn get_dependency_specs(&self, plugin_config: &PluginConfig) -> Vec<DependencySpec> {
-        dependency_specs(plugin_config.args.as_ref())
-    }
-
     fn create(
         &self,
         plugin_config: &PluginConfig,

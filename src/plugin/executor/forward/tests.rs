@@ -939,21 +939,25 @@ bogus_answer_ips:
 #[test]
 fn create_rejects_empty_bogus_answer_ips() {
     let factory = ForwardFactory;
-    let cfg = make_plugin_config(
-        r#"
+    for (rules, expected) in [
+        ("\" , \"", "requires at least one IP rule"),
+        ("[]", "requires at least one IP rule"),
+        ("null", "omit the field to disable filtering"),
+        ("", "omit the field to disable filtering"),
+    ] {
+        let cfg = make_plugin_config(&format!(
+            r#"
 upstreams:
   - addr: "udp://1.1.1.1:53"
-bogus_answer_ips: " , "
+bogus_answer_ips: {rules}
 "#,
-    );
-    let err = match crate::plugin::test_utils::create_plugin_for_test(&factory, &cfg) {
-        Ok(_) => panic!("expected create to fail for an empty rule list"),
-        Err(err) => err,
-    };
-    assert!(
-        err.to_string()
-            .contains("requires at least one IP rule or ip_set tag")
-    );
+        ));
+        let err = match crate::plugin::test_utils::create_plugin_for_test(&factory, &cfg) {
+            Ok(_) => panic!("expected create to fail for rules {rules:?}"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains(expected), "{err}");
+    }
 }
 
 #[tokio::test]
@@ -973,10 +977,10 @@ async fn single_discards_bogus_answer() {
     let mut context = make_context();
     let err = forwarder.execute(&mut context).await.unwrap_err();
 
-    assert!(err.to_string().contains("discarded bogus answer"));
-    assert!(err.to_string().contains("qname example.com"));
-    assert!(err.to_string().contains("qtype A"));
-    assert!(err.to_string().contains("answer 0.0.0.0"));
+    let message = err.to_string();
+    assert!(message.contains("discarded bogus answer"));
+    assert!(!message.contains("example.com"));
+    assert!(!message.contains("0.0.0.0"));
     assert!(context.response().is_none());
     assert_eq!(metrics.query_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.success_total.load(Ordering::Relaxed), 0);
@@ -1038,6 +1042,35 @@ async fn balanced_skips_bogus_answer_and_selects_real_one() {
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.upstreams[1].bogus_total.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bogus_drops_are_counted_when_selection_is_cancelled() {
+    let metrics = test_metrics();
+    let forwarder = ConcurrentForwarder {
+        tag: "forward-test".to_owned(),
+        active_concurrent: 2,
+        upstreams: vec![
+            Arc::new(MockUpstream::ok_with_a(
+                Duration::ZERO,
+                Ipv4Addr::UNSPECIFIED,
+            )),
+            Arc::new(MockUpstream::ok_with_answer(Duration::from_secs(1))),
+        ],
+        short_circuit: false,
+        response_selection: ResponseSelectionMode::Balanced,
+        bogus: bogus_filter("0.0.0.0/8"),
+        metrics: metrics.clone(),
+    };
+    let mut context = make_context();
+    let mut request = Box::pin(forwarder.execute(&mut context));
+    tokio::select! {
+        _ = &mut request => panic!("selection should be waiting for the other upstream"),
+        _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+    }
+    drop(request);
+    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1134,13 +1167,10 @@ async fn all_bogus_upstreams_fail_with_dropped_count() {
     let mut context = make_context();
     let err = forwarder.execute(&mut context).await.unwrap_err();
 
-    assert!(
-        err.to_string()
-            .contains("all responses contained bogus addresses (2 dropped)")
-    );
-    assert!(err.to_string().contains("qname example.com"));
-    assert!(err.to_string().contains("qtype A"));
-    assert!(err.to_string().contains("answer 0.0.0.0"));
+    let message = err.to_string();
+    assert!(message.contains("all responses contained bogus addresses (2 dropped)"));
+    assert!(!message.contains("example.com"));
+    assert!(!message.contains("0.0.0.0"));
     assert!(context.response().is_none());
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 2);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
@@ -1174,13 +1204,11 @@ async fn mixed_bogus_and_transport_error_reports_both() {
     let err = forwarder.execute(&mut context).await.unwrap_err();
     let message = err.to_string();
 
-    // The transport error stays the primary cause, but the bogus drop is no
-    // longer hidden from the default warn/err path.
+    // Preserve the transport error and the drop count in the summary.
     assert!(message.contains("DNS query timeout after 1s"));
     assert!(message.contains("also dropped 1 bogus answer"));
-    assert!(message.contains("qname example.com"));
-    assert!(message.contains("qtype A"));
-    assert!(message.contains("answer 0.0.0.0"));
+    assert!(!message.contains("example.com"));
+    assert!(!message.contains("0.0.0.0"));
     assert!(context.response().is_none());
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
