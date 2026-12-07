@@ -56,6 +56,7 @@ pub fn load_server_tls_config(
 ) -> crate::infra::error::Result<Option<ServerConfig>> {
     match (cert, key) {
         (Some(cert), Some(key)) => {
+            install_default_provider();
             let certs = load_certificates(cert)?;
             let private_key = load_private_key(key)?;
             let builder = ServerConfig::builder();

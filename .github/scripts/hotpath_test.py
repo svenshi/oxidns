@@ -14,8 +14,9 @@ def raw(kind='native', iterations=10):
     routine = {'name': hotpath.ROUTINE, 'calls': iterations, 'sampled_calls': iterations,
                'total': '1.25 µs'}
     return {
-        'version': 'test-version', 'meta': {'run': kind, 'rustc': 'test-rustc', 'os': 'linux-x86_64'},
-        'user_metadata': {'criterion_benchmark': 'group/test', 'criterion_iterations': str(iterations)},
+        'version': 'test-version',
+        'meta': {'run': kind, 'rustc': 'test-rustc', 'os': 'linux-x86_64',
+                 'criterion': {'benchmark': 'group/test', 'iterations': iterations, 'version': '0.8'}},
         'functions_timing': {'data': [
             {'name': 'hotpath::criterion::bench', 'calls': 1, 'total': '90 s'}, routine]},
         'functions_alloc': {'description': 'Cumulative allocation bytes during each function call (including nested calls).',
@@ -39,17 +40,23 @@ class ReportTest(unittest.TestCase):
 
     def test_reject_stale_wrong_and_sampled_reports(self):
         for metadata in [
-            {'criterion_benchmark': 'wrong', 'criterion_iterations': '10'},
-            {'criterion_benchmark': 'group/test', 'criterion_iterations': '9'},
+            {'benchmark': 'wrong', 'iterations': 10},
+            {'benchmark': 'group/test', 'iterations': 9},
         ]:
             report = raw()
-            report['user_metadata'] = metadata
+            report['meta']['criterion'] = metadata
             with self.assertRaises(ValueError):
                 hotpath.validate(report, 'group/test', 10, 'native')
         report = raw()
         report['functions_timing']['data'][1]['sampled_calls'] = 1
         with self.assertRaises(ValueError):
             hotpath.validate(report, 'group/test', 10, 'native')
+
+    def test_validate_legacy_criterion_metadata(self):
+        report = raw()
+        del report['meta']['criterion']
+        report['user_metadata'] = {'criterion_benchmark': 'group/test', 'criterion_iterations': '10'}
+        hotpath.validate(report, 'group/test', 10, 'native')
 
     def test_missing_or_duplicate_routine_is_an_error(self):
         for rows in ([], [raw()['functions_alloc']['data'][0]] * 2):

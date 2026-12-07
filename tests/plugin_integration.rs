@@ -6349,10 +6349,8 @@ async fn connect_drain_test_client(
         } else {
             &rustls::version::TLS13
         };
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[version])
-            .map_err(|error| DnsError::runtime(error.to_string()))?
+        oxidns::infra::network::tls_config::install_default_provider();
+        let config = rustls::ClientConfig::builder_with_protocol_versions(&[version])
             .with_root_certificates(roots)
             .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));

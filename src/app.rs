@@ -267,8 +267,6 @@ async fn run_application(options: StartConfig, config: Config) -> Result<Shutdow
         let _ = shutdown_tx.send(wait_for_os_shutdown_signal().await);
     });
 
-    let (app_controller, mut control_rx) = AppController::new(options.config.clone());
-
     let worker_threads = config.runtime.effective_worker_threads();
     let options = options.clone();
 
@@ -280,6 +278,7 @@ async fn run_application(options: StartConfig, config: Config) -> Result<Shutdow
 
     let effective_log_level = log_config.level.clone();
     let _log_guard = logging::start_logging(log_config);
+    let (app_controller, mut control_rx) = AppController::new(options.config.clone());
     info!(
         config = %options.config.display(),
         plugins = config.plugins.len(),
