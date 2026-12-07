@@ -203,7 +203,9 @@ fn flush_pending_coordinated(
     let prepared = prepare_pending(pending)?;
     // Size enforcement only needs to react to growth: the record count can
     // only exceed the limit through writes, so idle flushes skip the count.
-    let wrote_records = !prepared.is_empty();
+    // Keep the count so enforcement can run enough delete batches for the
+    // whole write batch, even when batch_size > CLEANUP_BATCH_SIZE.
+    let wrote_records = prepared.len();
     {
         let _access = context.database_coordinator.read_access()?;
         let _writer = context.database_coordinator.writer()?;
@@ -216,12 +218,13 @@ fn flush_pending_coordinated(
             &context.broadcaster,
         )?;
     }
-    if wrote_records {
+    if wrote_records > 0 {
         enforce_size_limit(
             conn,
             &context.tables,
             &context.database_coordinator,
             context.retention_size,
+            wrote_records,
         );
     }
     Ok(())
@@ -403,29 +406,50 @@ fn run_cleanup(
 // Writer-thread inline enforcement: keeps the persisted record count at
 // `retention_size` between periodic cleanups so flash-constrained hosts can
 // bound disk usage below one `cleanup_interval_hours` window regardless of
-// traffic rate. Deliberately bounded work: at most one delete batch per
-// flush, no space reclaim (the periodic cleanup owns VACUUM), and failures
-// only log so record writing continues.
+// traffic rate. Deliberately bounded work: each flush removes at most as many
+// delete batches as its writes need (`ceil(wrote_records /
+// CLEANUP_BATCH_SIZE)`), no space reclaim (the periodic cleanup owns VACUUM),
+// and failures only log so record writing continues. This keeps the cap
+// effective when batch_size exceeds CLEANUP_BATCH_SIZE instead of letting the
+// excess grow until the periodic cleanup runs.
 fn enforce_size_limit(
     conn: &mut Connection,
     tables: &TableNames,
     database_coordinator: &DatabaseCoordinator,
     retention_size: Option<u64>,
+    wrote_records: usize,
 ) {
     let Some(max_records) = retention_size else {
         return;
     };
+    if wrote_records == 0 {
+        return;
+    }
+    let max_batches = wrote_records.div_ceil(CLEANUP_BATCH_SIZE);
     let result: Result<usize> = (|| {
-        let excess = excess_records(record_count(conn, tables)?, max_records);
-        if excess == 0 {
+        // Avoid taking the write lock on idle/within-limit flushes.
+        if excess_records(record_count(conn, tables)?, max_records) == 0 {
             return Ok(0usize);
         }
         let _access = database_coordinator.write_access()?;
-        let deleted = delete_batch(conn, tables, CleanupScope::Oldest(excess))?;
-        // Reclaim WAL space opportunistically; a busy checkpoint from a
-        // concurrent reader is harmless here.
-        let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE)");
-        Ok(deleted)
+        let mut deleted_total = 0usize;
+        for _ in 0..max_batches {
+            let excess = excess_records(record_count(conn, tables)?, max_records);
+            if excess == 0 {
+                break;
+            }
+            let deleted = delete_batch(conn, tables, CleanupScope::Oldest(excess))?;
+            if deleted == 0 {
+                break;
+            }
+            deleted_total = deleted_total.saturating_add(deleted);
+        }
+        if deleted_total > 0 {
+            // Reclaim WAL space opportunistically; a busy checkpoint from a
+            // concurrent reader is harmless here.
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE)");
+        }
+        Ok(deleted_total)
     })();
     if let Err(err) = result {
         warn!("query_recorder size-limit enforcement failed: {err}");

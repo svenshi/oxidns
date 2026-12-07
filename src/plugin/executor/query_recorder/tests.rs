@@ -596,6 +596,50 @@ async fn test_query_recorder_retention_size_enforced_after_flush() {
 }
 
 #[tokio::test]
+async fn test_query_recorder_retention_size_keeps_pace_with_large_batch() {
+    let temp = NamedTempFile::new().unwrap();
+    let config = resolve_config(Some(
+        serde_yaml_ng::to_value(QueryRecorderConfig {
+            path: temp.path().display().to_string(),
+            queue_size: Some(4_096),
+            batch_size: Some(2_048),
+            flush_interval_ms: Some(10),
+            memory_tail: Some(16),
+            retention_days: Some(7),
+            retention_size: Some(10),
+            cleanup_interval_hours: Some(1),
+            reader_concurrency: Some(2),
+        })
+        .unwrap(),
+    ))
+    .unwrap();
+    let mut plugin = QueryRecorder::new("large_batch".to_string(), config);
+    plugin.init_for_test().await.unwrap();
+    let backend = plugin.backend.as_ref().unwrap().clone();
+
+    let persisted_count = || -> i64 {
+        let conn = open_reader_database(&backend.path).unwrap();
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM {}", backend.tables.records),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+
+    // A single full flush inserts 2048 rows; inline enforcement must run
+    // ceil(2048 / 1000) bounded delete batches, not just one.
+    seed_bulk_records(&backend, 2_048).await;
+    assert_eq!(persisted_count(), 10);
+
+    // Sustained traffic must not let the excess grow between periodic cleanups.
+    seed_bulk_records(&backend, 2_048).await;
+    assert_eq!(persisted_count(), 10);
+
+    plugin.destroy().await.unwrap();
+}
+
+#[tokio::test]
 async fn test_query_recorder_tail_detail_fallback_after_retention_eviction() {
     let temp = NamedTempFile::new().unwrap();
     let config = resolve_config(Some(

@@ -267,7 +267,7 @@ To reclaim space manually, resolve the actual `path` first (relative paths use t
 
 - Type: `integer`; Required: no; Default: none (no limit); Minimum: `1`
 - Purpose: Maximum number of persisted records; the oldest rows are deleted once the limit is exceeded, together with the `retention_days` threshold (whichever is reached first).
-- Enforcement: the count is checked and trimmed right after each background write batch (at most one delete batch per pass; a large excess converges gradually across subsequent writes, while the periodic cleanup converges fully and reclaims space in one pass), without waiting for the cleanup interval. This suits small caps on flash-constrained devices; `retention_size: 1` approximates keeping disk usage minimal while observing live records through the in-memory tail.
+- Enforcement: the count is checked and trimmed right after each background write batch, using as many bounded delete batches (at most 1000 rows each) as the number of rows just written needs. Even when `batch_size` exceeds 1000, the persisted count converges to `retention_size` after each write batch without waiting for the cleanup interval; periodic cleanup still owns full space reclamation. This suits small caps on flash-constrained devices; `retention_size: 1` approximates keeping disk usage minimal while observing live records through the in-memory tail.
 
 #### `cleanup_interval_hours`
 
