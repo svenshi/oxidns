@@ -5,8 +5,11 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::task::{JoinError, JoinSet};
+use tracing::debug;
 
+use super::bogus::BogusAnswerFilter;
 use super::is_timeout_error;
+use super::metrics::ForwardMetrics;
 use crate::core::response::{
     NegativeResponseKind, ResponseDisposition, classify_response as classify_dns_response,
 };
@@ -52,9 +55,22 @@ pub(super) struct SelectedResponse {
     pub(super) disposition: Option<ResponseDisposition>,
 }
 
+/// Result of one concurrent selection round.
+#[derive(Debug)]
+pub(super) struct SelectionOutcome {
+    pub(super) selected: Option<SelectedResponse>,
+    pub(super) last_error: Option<String>,
+    pub(super) timed_out: bool,
+    /// Responses discarded because an answer address matched
+    /// `bogus_answer_ips`.
+    pub(super) bogus_dropped: usize,
+}
+
 #[derive(Debug)]
 struct SelectionState<'a> {
     question: Option<&'a Question>,
+    filter: &'a BogusAnswerFilter,
+    metrics: &'a ForwardMetrics,
     completed: usize,
     last_error: Option<String>,
     last_timeout: bool,
@@ -66,12 +82,19 @@ struct SelectionState<'a> {
     negative_votes: usize,
     nxdomain_votes: usize,
     nodata_votes: usize,
+    bogus_dropped: usize,
 }
 
 impl<'a> SelectionState<'a> {
-    fn new(question: Option<&'a Question>) -> Self {
+    fn new(
+        question: Option<&'a Question>,
+        filter: &'a BogusAnswerFilter,
+        metrics: &'a ForwardMetrics,
+    ) -> Self {
         Self {
             question,
+            filter,
+            metrics,
             completed: 0,
             last_error: None,
             last_timeout: false,
@@ -83,10 +106,35 @@ impl<'a> SelectionState<'a> {
             negative_votes: 0,
             nxdomain_votes: 0,
             nodata_votes: 0,
+            bogus_dropped: 0,
         }
     }
 
-    fn record_response(&mut self, response: Message) -> ResponseClass {
+    /// Drop the response before classification when it is bogus.
+    ///
+    /// Bogus answers never become candidates, votes, or ranking entries, and
+    /// they do not start the negative grace window.
+    fn discard_if_bogus(&mut self, idx: usize, response: &Message) -> bool {
+        let Some(ip) = self.filter.bogus_answer_ip(response) else {
+            return false;
+        };
+
+        self.bogus_dropped += 1;
+        self.metrics.record_bogus_answer(idx);
+        debug!(
+            plugin_tag = %self.metrics.tag,
+            upstream_index = idx,
+            question = ?self.question,
+            answer_ip = %ip,
+            "discarded bogus answer"
+        );
+        true
+    }
+
+    fn record_response(&mut self, idx: usize, response: Message) -> Option<ResponseClass> {
+        if self.discard_if_bogus(idx, &response) {
+            return None;
+        }
         let disposition = classify_dns_response(&response, self.question);
         let class = response_class(disposition);
         if class == ResponseClass::Negative {
@@ -96,7 +144,7 @@ impl<'a> SelectionState<'a> {
             }
             self.best_negative_response = Some(response);
             self.best_negative_disposition = Some(disposition);
-            return class;
+            return Some(class);
         }
         let response_rank = response_rank(disposition);
         if self
@@ -107,7 +155,7 @@ impl<'a> SelectionState<'a> {
             self.best_response_rank = Some(response_rank);
             self.best_response_disposition = Some(disposition);
         }
-        class
+        Some(class)
     }
 
     fn record_error(&mut self, err: DnsError) {
@@ -143,17 +191,32 @@ impl<'a> SelectionState<'a> {
             })
     }
 
-    fn finish(mut self) -> (Option<SelectedResponse>, Option<String>, bool) {
+    fn finish(mut self) -> SelectionOutcome {
         let selected = self.take_selected_response();
-        (selected, self.last_error, self.last_timeout)
+        SelectionOutcome {
+            selected,
+            last_error: self.last_error,
+            timed_out: self.last_timeout,
+            bogus_dropped: self.bogus_dropped,
+        }
     }
 
-    fn finish_success(mut self) -> (Option<SelectedResponse>, Option<String>, bool) {
-        (self.take_selected_response(), None, false)
+    fn finish_success(mut self) -> SelectionOutcome {
+        SelectionOutcome {
+            selected: self.take_selected_response(),
+            last_error: None,
+            timed_out: false,
+            bogus_dropped: self.bogus_dropped,
+        }
     }
 
-    fn finish_negative_success(mut self) -> (Option<SelectedResponse>, Option<String>, bool) {
-        (self.take_negative_response(), None, false)
+    fn finish_negative_success(mut self) -> SelectionOutcome {
+        SelectionOutcome {
+            selected: self.take_negative_response(),
+            last_error: None,
+            timed_out: false,
+            bogus_dropped: self.bogus_dropped,
+        }
     }
 
     fn record_negative_vote(&mut self, key: NegativeResponseKey) {
@@ -169,43 +232,52 @@ impl<'a> SelectionState<'a> {
 }
 
 pub(super) async fn select_response(
-    join_set: &mut JoinSet<Result<Message>>,
+    join_set: &mut JoinSet<(usize, Result<Message>)>,
     active_concurrent: usize,
     question: Option<&Question>,
     mode: ResponseSelectionMode,
-) -> (Option<SelectedResponse>, Option<String>, bool) {
+    filter: &BogusAnswerFilter,
+    metrics: &ForwardMetrics,
+) -> SelectionOutcome {
     match mode {
-        ResponseSelectionMode::Fastest => select_fastest(join_set).await,
+        ResponseSelectionMode::Fastest => select_fastest(join_set, question, filter, metrics).await,
         ResponseSelectionMode::Balanced => {
-            select_balanced(join_set, active_concurrent, question).await
+            select_balanced(join_set, active_concurrent, question, filter, metrics).await
         }
         ResponseSelectionMode::PreferPositive => {
-            select_prefer_positive(join_set, active_concurrent, question).await
+            select_prefer_positive(join_set, active_concurrent, question, filter, metrics).await
         }
         ResponseSelectionMode::Consensus => {
-            select_consensus(join_set, active_concurrent, question).await
+            select_consensus(join_set, active_concurrent, question, filter, metrics).await
         }
     }
 }
 
 async fn select_fastest(
-    join_set: &mut JoinSet<Result<Message>>,
-) -> (Option<SelectedResponse>, Option<String>, bool) {
-    let mut state = SelectionState::new(None);
+    join_set: &mut JoinSet<(usize, Result<Message>)>,
+    question: Option<&Question>,
+    filter: &BogusAnswerFilter,
+    metrics: &ForwardMetrics,
+) -> SelectionOutcome {
+    let mut state = SelectionState::new(question, filter, metrics);
     while let Some(joined) = join_set.join_next().await {
         match joined {
-            Ok(Ok(response)) => {
+            Ok((idx, Ok(response))) => {
+                if state.discard_if_bogus(idx, &response) {
+                    continue;
+                }
                 join_set.abort_all();
-                return (
-                    Some(SelectedResponse {
+                return SelectionOutcome {
+                    selected: Some(SelectedResponse {
                         message: response,
                         disposition: None,
                     }),
-                    None,
-                    false,
-                );
+                    last_error: None,
+                    timed_out: false,
+                    bogus_dropped: state.bogus_dropped,
+                };
             }
-            Ok(Err(err)) => state.record_error(err),
+            Ok((_, Err(err))) => state.record_error(err),
             Err(err) => state.record_join_error(err),
         }
     }
@@ -213,11 +285,13 @@ async fn select_fastest(
 }
 
 async fn select_prefer_positive(
-    join_set: &mut JoinSet<Result<Message>>,
+    join_set: &mut JoinSet<(usize, Result<Message>)>,
     active_concurrent: usize,
     question: Option<&Question>,
-) -> (Option<SelectedResponse>, Option<String>, bool) {
-    let mut state = SelectionState::new(question);
+    filter: &BogusAnswerFilter,
+    metrics: &ForwardMetrics,
+) -> SelectionOutcome {
+    let mut state = SelectionState::new(question, filter, metrics);
     while let Some(class) = next_response_class(join_set, &mut state).await {
         if class == ResponseClass::Positive {
             join_set.abort_all();
@@ -231,11 +305,13 @@ async fn select_prefer_positive(
 }
 
 async fn select_balanced(
-    join_set: &mut JoinSet<Result<Message>>,
+    join_set: &mut JoinSet<(usize, Result<Message>)>,
     active_concurrent: usize,
     question: Option<&Question>,
-) -> (Option<SelectedResponse>, Option<String>, bool) {
-    let mut state = SelectionState::new(question);
+    filter: &BogusAnswerFilter,
+    metrics: &ForwardMetrics,
+) -> SelectionOutcome {
+    let mut state = SelectionState::new(question, filter, metrics);
     let negative_grace = tokio::time::sleep(BALANCED_NEGATIVE_GRACE);
     tokio::pin!(negative_grace);
 
@@ -280,15 +356,18 @@ async fn select_balanced(
 }
 
 async fn select_consensus(
-    join_set: &mut JoinSet<Result<Message>>,
+    join_set: &mut JoinSet<(usize, Result<Message>)>,
     active_concurrent: usize,
     question: Option<&Question>,
-) -> (Option<SelectedResponse>, Option<String>, bool) {
+    filter: &BogusAnswerFilter,
+    metrics: &ForwardMetrics,
+) -> SelectionOutcome {
     if active_concurrent < CONSENSUS_NEGATIVE_VOTES {
-        return select_prefer_positive(join_set, active_concurrent, question).await;
+        return select_prefer_positive(join_set, active_concurrent, question, filter, metrics)
+            .await;
     }
 
-    let mut state = SelectionState::new(question);
+    let mut state = SelectionState::new(question, filter, metrics);
     while let Some(class) = next_response_class(join_set, &mut state).await {
         match class {
             ResponseClass::Positive => {
@@ -310,7 +389,7 @@ async fn select_consensus(
 }
 
 async fn next_response_class(
-    join_set: &mut JoinSet<Result<Message>>,
+    join_set: &mut JoinSet<(usize, Result<Message>)>,
     state: &mut SelectionState<'_>,
 ) -> Option<ResponseClass> {
     loop {
@@ -322,13 +401,13 @@ async fn next_response_class(
 }
 
 fn handle_joined_response(
-    joined: std::result::Result<Result<Message>, JoinError>,
+    joined: std::result::Result<(usize, Result<Message>), JoinError>,
     state: &mut SelectionState<'_>,
 ) -> Option<ResponseClass> {
     state.completed += 1;
     match joined {
-        Ok(Ok(response)) => Some(state.record_response(response)),
-        Ok(Err(err)) => {
+        Ok((idx, Ok(response))) => state.record_response(idx, response),
+        Ok((_, Err(err))) => {
             state.record_error(err);
             None
         }

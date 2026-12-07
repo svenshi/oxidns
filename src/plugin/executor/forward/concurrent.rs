@@ -8,9 +8,10 @@ use rand::RngExt;
 use tokio::task::JoinSet;
 use tracing::{Level, debug, event_enabled, info, warn};
 
+use super::bogus::BogusAnswerFilter;
 use super::is_timeout_error;
 use super::metrics::ForwardMetrics;
-use super::selection::{ResponseSelectionMode, SelectedResponse, select_response};
+use super::selection::{ResponseSelectionMode, SelectionOutcome, select_response};
 use crate::core::context::DnsContext;
 use crate::core::response::ResponseDisposition;
 use crate::infra::error::{DnsError, Result};
@@ -34,6 +35,8 @@ pub(super) struct ConcurrentForwarder {
     pub(super) short_circuit: bool,
 
     pub(super) response_selection: ResponseSelectionMode,
+
+    pub(super) bogus: BogusAnswerFilter,
 
     pub(super) metrics: Arc<ForwardMetrics>,
 }
@@ -60,8 +63,8 @@ impl Executor for ConcurrentForwarder {
     #[hotpath::measure]
     async fn execute(&self, context: &mut DnsContext) -> Result<ExecStep> {
         let start_ms = self.metrics.record_query_start();
-        let (response, last_error, timed_out) = self.query_upstreams(context.request.clone()).await;
-        if let Some(selected) = response {
+        let outcome = self.query_upstreams(context.request.clone()).await;
+        if let Some(selected) = outcome.selected {
             if selected.disposition == Some(ResponseDisposition::IncompleteAlias) {
                 self.metrics.record_incomplete_alias_selected();
             }
@@ -70,12 +73,27 @@ impl Executor for ConcurrentForwarder {
             return Ok(self.completion_step());
         }
 
-        let err = last_error.unwrap_or_else(|| "no upstream response".to_string());
-        self.metrics.record_error(start_ms, timed_out);
-        warn!(
-            "forward plugin '{}' failed across all concurrent upstreams: {}",
-            self.tag, err
-        );
+        let err = match (outcome.last_error, outcome.bogus_dropped) {
+            // Preserve the transport error and summarize any policy drops.
+            (Some(last_error), dropped) if dropped > 0 => format!(
+                "{last_error}; also dropped {dropped} bogus answer{}",
+                if dropped > 1 { "s" } else { "" }
+            ),
+            (Some(last_error), _) => last_error,
+            (None, dropped) if dropped > 0 => {
+                format!("all responses contained bogus addresses ({dropped} dropped)")
+            }
+            (None, _) => "no upstream response".to_string(),
+        };
+        self.metrics.record_error(start_ms, outcome.timed_out);
+        // Policy drops can be recovered by another branch. The entry point
+        // reports an error if the DNS request ultimately fails.
+        if outcome.bogus_dropped == 0 {
+            warn!(
+                "forward plugin '{}' failed across all concurrent upstreams: {}",
+                self.tag, err
+            );
+        }
         Err(DnsError::plugin(format!(
             "forward plugin '{}' failed across all concurrent upstreams: {}",
             self.tag, err
@@ -93,13 +111,15 @@ impl ConcurrentForwarder {
         }
     }
 
-    async fn query_upstreams(
-        &self,
-        request: Message,
-    ) -> (Option<SelectedResponse>, Option<String>, bool) {
+    async fn query_upstreams(&self, request: Message) -> SelectionOutcome {
         let total_upstreams = self.upstreams.len();
         if total_upstreams == 0 {
-            return (None, Some("no upstream configured".to_string()), false);
+            return SelectionOutcome {
+                selected: None,
+                last_error: Some("no upstream configured".to_string()),
+                timed_out: false,
+                bogus_dropped: 0,
+            };
         }
 
         let mut join_set = JoinSet::new();
@@ -131,19 +151,18 @@ impl ConcurrentForwarder {
                         upstream.connection_info().raw_addr
                     );
                 }
-                result
+                (selected_idx, result)
             });
         }
 
-        let question = match self.response_selection {
-            ResponseSelectionMode::Fastest => None,
-            _ => request.first_question(),
-        };
+        let question = request.first_question();
         select_response(
             &mut join_set,
             self.active_concurrent,
             question,
             self.response_selection,
+            &self.bogus,
+            &self.metrics,
         )
         .await
     }

@@ -7,7 +7,52 @@ use crate::infra::error::{DnsError, Result as DnsResult};
 
 pub(crate) fn parse_rules_from_value(args: Option<Value>) -> DnsResult<Vec<String>> {
     let args = args.ok_or_else(|| DnsError::plugin("matcher requires args"))?;
-    parse_rule_list_value(args)
+    parse_rule_list("matcher args", args)
+}
+
+/// Split a rule-list field into raw rule tokens.
+///
+/// `field` names the offending configuration field in error messages.
+fn parse_rule_list(field: &str, value: Value) -> DnsResult<Vec<String>> {
+    let mut rules = Vec::new();
+    visit_rule_list(field, &value, |_, token| {
+        rules.push(token.to_owned());
+        Ok(())
+    })?;
+    Ok(rules)
+}
+
+/// Visit each token with the index of its original YAML list item, if any.
+pub(crate) fn visit_rule_list(
+    field: &str,
+    value: &Value,
+    mut visit: impl FnMut(Option<usize>, &str) -> DnsResult<()>,
+) -> DnsResult<()> {
+    match value {
+        Value::String(value) => rule_tokens(value).try_for_each(|token| visit(None, token))?,
+        Value::Sequence(sequence) => {
+            for (idx, item) in sequence.iter().enumerate() {
+                match item {
+                    Value::String(value) => {
+                        rule_tokens(value).try_for_each(|token| visit(Some(idx), token))?;
+                    }
+                    other => {
+                        return Err(DnsError::plugin(format!(
+                            "{}[{}] must be a string, got {:?}",
+                            field, idx, other
+                        )));
+                    }
+                }
+            }
+        }
+        other => {
+            return Err(DnsError::plugin(format!(
+                "{} must be a string or string array, got {:?}",
+                field, other
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_enum_rules_from_value(
@@ -37,31 +82,6 @@ pub(crate) fn validate_non_empty_rules(field: &str, rules: &[String]) -> DnsResu
         )));
     }
     Ok(())
-}
-
-fn parse_rule_list_value(value: Value) -> DnsResult<Vec<String>> {
-    match value {
-        Value::String(value) => Ok(split_rule_tokens(&value)),
-        Value::Sequence(sequence) => {
-            let mut rules = Vec::with_capacity(sequence.len());
-            for item in sequence {
-                match item {
-                    Value::String(value) => rules.extend(split_rule_tokens(&value)),
-                    other => {
-                        return Err(DnsError::plugin(format!(
-                            "matcher args must be string list, got {:?}",
-                            other
-                        )));
-                    }
-                }
-            }
-            Ok(rules)
-        }
-        other => Err(DnsError::plugin(format!(
-            "matcher args must be string or string array, got {:?}",
-            other
-        ))),
-    }
 }
 
 fn parse_enum_rule_list_value(field: &str, value: Value) -> DnsResult<Vec<String>> {
@@ -114,11 +134,13 @@ fn parse_u16_number_rule(field: &str, number: &Number) -> DnsResult<String> {
 }
 
 fn split_rule_tokens(raw: &str) -> Vec<String> {
+    rule_tokens(raw).map(str::to_owned).collect()
+}
+
+fn rule_tokens(raw: &str) -> impl Iterator<Item = &str> {
     raw.split(|character: char| character == ',' || character.is_ascii_whitespace())
         .map(str::trim)
         .filter(|token| !token.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 #[cfg(test)]

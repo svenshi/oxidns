@@ -68,16 +68,24 @@ pub(crate) fn parse_ip_rules_and_set_tags(
     field: &str,
 ) -> DnsResult<(IpPrefixMatcher, Vec<String>)> {
     let (inline_rules, set_tags, files) = split_rule_sources(raw_rules);
-    let (v4, v6) = count_ip_capacities(&inline_rules, &files, field)?;
+    Ok((compile_ip_rules(&inline_rules, &files, field)?, set_tags))
+}
+
+pub(crate) fn compile_ip_rules(
+    inline_rules: &[String],
+    files: &[String],
+    field: &str,
+) -> DnsResult<IpPrefixMatcher> {
+    let (v4, v6) = count_ip_capacities(inline_rules, files, field)?;
     let mut matcher = IpPrefixMatcher::default();
     matcher.reserve_rules(v4, v6);
-    scan_ip_rules(field, &inline_rules, &files, |rule| {
+    scan_ip_rules(field, inline_rules, files, |rule| {
         matcher
             .add_rule(rule)
             .map_err(|error| format!("invalid {field} IP rule '{rule}': {error}"))
     })?;
     matcher.finalize_compact();
-    Ok((matcher, set_tags))
+    Ok(matcher)
 }
 
 pub(crate) fn validate_non_empty_ip_rules_or_set_tags(
