@@ -3,9 +3,9 @@
 
 //! `bgp_route` plugin configuration.
 //!
-//! `community` and each next hop are optional at the config level; a next hop is
-//! only required for an address family that actually receives routes, because
-//! GoBGP refuses a non-withdraw path without one.
+//! `community` and each next hop are optional at the config level; a next hop
+//! is only required for an address family that actually receives routes,
+//! because GoBGP refuses a non-withdraw path without one.
 
 use std::net::IpAddr;
 use std::time::Duration;

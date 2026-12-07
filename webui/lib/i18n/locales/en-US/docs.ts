@@ -463,6 +463,50 @@ export const enUSDocs = {
     cleanup_on_shutdown:
       "- Type: `bool`; Required: no; Default: `true`\n- Purpose: Removes dynamic and persistent routes in the current ownership namespace during normal shutdown and application reload. Shutdown and cleanup share one 30-second budget.\n- Recommendation: Set it to `false` when a restart or reload must not create a policy gap. Reload does not transfer pending observations from the old instance.",
   },
+  bgp_route: {
+    address:
+      "- Type: `string`; Required: yes; Default: none\n- Purpose: GoBGP gRPC service address, usually `host:port`.\n- Prerequisite: gobgpd must expose gRPC via `--api-hosts`.",
+    community:
+      "- Type: `string`; Required: no; Default: none\n- Purpose: Attaches a BGP community (`ASN:value`) to injected routes.\n- Behavior: Omitted when empty.",
+    nexthop4:
+      "- Type: `string`; Required: no; Default: none\n- Purpose: Next hop for injected IPv4 host routes.\n- Constraint: Required to inject IPv4 addresses; GoBGP rejects a non-withdraw path without a next hop.",
+    nexthop6:
+      "- Type: `string`; Required: no; Default: none\n- Purpose: Next hop for injected IPv6 host routes, advertised via MP_REACH_NLRI.\n- Constraint: Required to inject IPv6 addresses; observations of that family are skipped and logged when unset.",
+    connect_timeout:
+      "- Type: `integer`; Required: no; Default: `5`\n- Unit: seconds\n- Purpose: Limits the wait to establish the GoBGP gRPC connection.",
+    request_timeout:
+      "- Type: `integer`; Required: no; Default: `10`\n- Unit: seconds\n- Purpose: Limits the wait for a single gRPC call (AddPath / DeletePath / ListPath).",
+    async:
+      "- Type: `bool`; Required: no; Default: `true`\n- Purpose: When `true`, returns immediately after enqueueing the observation without blocking the DNS hot path; when `false`, waits for the manager to finish one pass.",
+    wait_timeout:
+      "- Type: `duration`; Required: no; Default: `8s`\n- Purpose: Applies only when `async: false`; limits the wait for processing. The observation keeps running in the background after a timeout.\n- Supports: `30s` / `10m` / `1h` or a bare number of seconds.",
+    queue_capacity:
+      "- Type: `integer`; Required: no; Default: `16384`\n- Purpose: Observation queue capacity; new observations are dropped and logged when the queue is full.",
+    ttl:
+      "- Type: `object`; Required: no; Default: determined by child fields\n- Purpose: Controls the lifetime of injected routes. A BGP path never expires by itself, so expiry-driven withdrawal is entirely driven by this configuration.",
+    "ttl.default":
+      "- Type: `integer`; Required: no; Default: `300`\n- Unit: seconds\n- Purpose: Lease length used when the answer carries no TTL.",
+    "ttl.min":
+      "- Type: `integer`; Required: no; Default: `60`\n- Unit: seconds\n- Purpose: Lease lower bound.",
+    "ttl.max":
+      "- Type: `integer`; Required: no; Default: `3600`\n- Unit: seconds\n- Purpose: Lease upper bound.",
+    "ttl.fixed":
+      "- Type: `integer`; Required: no; Default: `0`\n- Unit: seconds\n- Purpose: When greater than 0, ignores the answer TTL and forces this value.\n- Typical use: Required to express \"expire N days after the last resolution\" (for example 30 days = `2592000`); `default` only applies when the answer has no TTL and cannot override a short upstream TTL.",
+    "ttl.persist":
+      "- Type: `bool`; Required: no; Default: `false`\n- Purpose: When `true`, no lease is created and the route stays until manually withdrawn or cleaned up on shutdown.",
+    snapshot:
+      "- Type: `string`; Required: no; Default: none\n- Purpose: Lease-table snapshot file. After a restart the plugin re-injects from the snapshot before resuming learning, avoiding missing routes during the gap.\n- Behavior: Writes go through a temporary file and rename, so a crash cannot truncate an existing snapshot.",
+    reconcile_interval:
+      "- Type: `duration`; Required: no; Default: `5m`\n- Purpose: Period for reconciliation against the live GoBGP RIB.\n- Behavior: Claims paths by ownership identifier, re-announces missing ones, and withdraws orphans; it self-heals after a GoBGP restart.\n- Constraint: Minimum 5s.",
+    cleanup_on_shutdown:
+      "- Type: `bool`; Required: no; Default: `true`\n- Purpose: Withdraws every route announced by this instance on exit.\n- Recommendation: Set it to `false` to keep routes across restarts and avoid churn, relying on the snapshot and reconciliation instead.",
+    identifier:
+      "- Type: `integer`; Required: no; Default: derived from the plugin `tag`\n- Purpose: Marks route ownership so reconciliation can recognize paths announced by this instance.\n- Constraint: Multiple `bgp_route` instances on the same BGP table must use different identifiers.",
+    persistent:
+      "- Type: `object`; Required: no; Default: none\n- Purpose: Defines resident addresses that are not subject to lease expiry.",
+    "persistent.ips":
+      "- Type: `array`; Required: no; Default: empty array\n- Purpose: Resident IP addresses to inject, one per line.",
+  },
   ros_address_list: {
     address:
       "- Type: `string`; Required: Yes; Default: None\n- Function: Specify the RouterOS API service address, usually written as `host:port`. This address will be used to establish a management connection after the plug-in is started and maintain synchronization with the device during operation.\n- Configuration recommendations: When using the RouterOS API plaintext port, it is usually `8728`. If an encrypted API is deployed, the actual port should be filled in.",

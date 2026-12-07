@@ -2327,6 +2327,7 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
             key: "fixed",
             label: "固定 TTL（秒）",
             type: "number",
+            default: 0,
             description:
               "大于 0 时忽略应答 TTL；按“最后一次请求 + N 秒”保活请填固定值。",
           },

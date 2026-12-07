@@ -1746,6 +1746,107 @@ export const zhCNPluginDefined = {
         },
       },
     },
+    bgp_route: {
+      name: "BGP 路由",
+      description:
+        "把应答地址注入 GoBGP 作为主机路由；域名筛选由 sequence 中的 matcher 决定",
+      fields: {
+        address: {
+          label: "GoBGP gRPC 地址",
+          example: "127.0.0.1:50051",
+        },
+        community: {
+          label: "团体字",
+          description: "可选；留空则不下发团体字。",
+          example: "65001:100",
+        },
+        nexthop4: {
+          label: "IPv4 下一跳",
+          description: "要注入 IPv4 地址时必填；GoBGP 不接受缺少下一跳的路径。",
+          example: "10.0.0.254",
+        },
+        nexthop6: {
+          label: "IPv6 下一跳",
+          description: "要注入 IPv6 地址时必填。",
+          example: "2001:db8::1",
+        },
+        connect_timeout: {
+          label: "连接超时",
+          description: "单位秒。",
+        },
+        request_timeout: {
+          label: "请求超时",
+          description: "单位秒。",
+        },
+        async: {
+          label: "异步提交",
+        },
+        wait_timeout: {
+          label: "同步等待时间",
+          description: "仅 async=false 时生效；支持 30s / 10m / 1h。",
+        },
+        queue_capacity: {
+          label: "队列容量",
+        },
+        ttl: {
+          label: "生存周期",
+          description: "路由在最后一次被解析后保留多久；到期即撤销 BGP 发布。",
+        },
+        "ttl.default": {
+          label: "默认 TTL（秒）",
+          description: "应答里没有 TTL 时使用。",
+        },
+        "ttl.min": {
+          label: "最小 TTL（秒）",
+        },
+        "ttl.max": {
+          label: "最大 TTL（秒）",
+        },
+        "ttl.fixed": {
+          label: "固定 TTL（秒）",
+          description:
+            "大于 0 时忽略应答 TTL；按“最后一次请求 + N 秒”保活请填固定值。",
+        },
+        "ttl.persist": {
+          label: "永不过期",
+        },
+        snapshot: {
+          label: "快照文件",
+          description: "用于进程重启后恢复租约，避免重启期间路由缺失。",
+          example: "snapshot/bgp-ai.txt",
+        },
+        reconcile_interval: {
+          label: "对账周期",
+          description: "与 GoBGP 实际 RIB 比对并修复缺失/孤儿路由；最小 5s。",
+        },
+        cleanup_on_shutdown: {
+          label: "关闭时清理",
+          description: "退出时撤销本实例下发的全部路由。",
+        },
+        identifier: {
+          label: "归属标识",
+          description: "默认由插件 tag 派生；同一张表上的多个实例必须不同。",
+        },
+        identifiers: {
+          label: "归属组",
+          description:
+            "与本实例共享同一张 BGP 表的实例标识列表；列出的实例视为同组，其路径不重复写入也不撤销。留空时只认本实例的归属标识。",
+        },
+        persistent: {
+          label: "常驻路由",
+          description: "不参与 TTL 到期，随进程常驻。",
+        },
+        "persistent.ips": {
+          label: "IP 地址",
+          description: "每行一项。",
+          example: "198.51.100.10",
+        },
+        "persistent.ips[]": {
+          label: "输入值",
+          example: "198.51.100.10",
+        },
+      },
+    },
     ros_address_list: {
       name: "RouterOS Address List",
       description:

@@ -9,6 +9,8 @@
 
 use std::time::Duration;
 
+#[cfg(test)]
+use prost::Message;
 use tonic::client::Grpc;
 use tonic::transport::{Channel, Endpoint};
 use tonic_prost::ProstCodec;
@@ -20,8 +22,6 @@ use super::proto::{
     ListPathResponse, Path, TableType,
 };
 use crate::infra::error::{DnsError, Result};
-#[cfg(test)]
-use prost::Message;
 
 #[cfg(test)]
 const ADD_PATH: &str = "/api.GoBgpService/AddPath";
@@ -84,8 +84,8 @@ impl GobgpClient {
 
     /// Install a batch of paths over a single client-streaming RPC.
     ///
-    /// Paths with `is_withdraw` set are withdrawals, so a reconcile pass can send
-    /// additions and removals through the same stream.
+    /// Paths with `is_withdraw` set are withdrawals, so a reconcile pass can
+    /// send additions and removals through the same stream.
     pub(crate) async fn apply_paths(&self, paths: Vec<Path>) -> Result<()> {
         if paths.is_empty() {
             return Ok(());

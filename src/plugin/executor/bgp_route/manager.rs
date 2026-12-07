@@ -33,8 +33,8 @@ pub(super) enum Command {
         observation: Observation,
         reply: Option<oneshot::Sender<()>>,
     },
-    /// Stop the loop and run cleanup. Sent explicitly because the executor keeps
-    /// its own sender clone alive, so dropping one clone never closes the
+    /// Stop the loop and run cleanup. Sent explicitly because the executor
+    /// keeps its own sender clone alive, so dropping one clone never closes the
     /// channel and the task would never observe `recv() == None`.
     Shutdown,
 }
@@ -184,8 +184,9 @@ impl Manager {
 
     /// Drop addresses of a family this instance cannot announce.
     ///
-    /// A family without a configured next hop can never be injected, so tracking
-    /// it would keep every reconcile pass reporting phantom `missing` entries.
+    /// A family without a configured next hop can never be injected, so
+    /// tracking it would keep every reconcile pass reporting phantom `missing`
+    /// entries.
     fn restrict_to_tracked(&self, mut observation: Observation) -> Observation {
         observation
             .addrs

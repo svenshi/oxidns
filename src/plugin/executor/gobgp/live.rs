@@ -14,11 +14,9 @@ use super::proto::Family;
 
 async fn test_client() -> Option<GobgpClient> {
     let address = std::env::var("OXIDNS_GOBGP_TEST_ADDR").ok()?;
-    Some(
-        GobgpClient::connect(&address, Duration::from_secs(5), Duration::from_secs(10))
-            .await
-            .ok()?,
-    )
+    GobgpClient::connect(&address, Duration::from_secs(5), Duration::from_secs(10))
+        .await
+        .ok()
 }
 
 fn addr(raw: &str) -> IpAddr {

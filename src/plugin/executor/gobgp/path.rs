@@ -25,12 +25,12 @@ pub(crate) const OWNER_NAMESPACE: u16 = 0x4F58; // "OX"
 /// Deterministic so a restarted instance recognises the paths it installed
 /// before the restart.
 pub(crate) fn owner_identifier(tag: &str) -> u32 {
-    let mut hash: u32 = 0x811c_9dc5;
+    let mut hash: u32 = 0x811C_9DC5;
     for byte in tag.as_bytes() {
         hash ^= u32::from(*byte);
         hash = hash.wrapping_mul(0x0100_0193);
     }
-    (u32::from(OWNER_NAMESPACE) << 16) | (hash & 0xffff)
+    (u32::from(OWNER_NAMESPACE) << 16) | (hash & 0xFFFF)
 }
 
 /// Host prefix length for an address.
@@ -160,8 +160,9 @@ pub(crate) fn withdraw(address: IpAddr, identifier: u32) -> Path {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::net::Ipv4Addr;
+
+    use super::*;
 
     fn is_next_hop(path: &Path) -> bool {
         path.pattrs

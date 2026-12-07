@@ -26,7 +26,7 @@ pub(crate) fn encode(raw: &str) -> Result<u32> {
 
 /// Render a community back to `ASN:value` for logs and snapshots.
 pub(crate) fn format(raw: u32) -> String {
-    format!("{}:{}", raw >> 16, raw & 0xffff)
+    format!("{}:{}", raw >> 16, raw & 0xFFFF)
 }
 
 #[cfg(test)]

@@ -3,8 +3,9 @@
 
 //! `bgp_route` executor: DNS answers to GoBGP host routes.
 //!
-//! Domain selection stays with the existing matchers, so this plugin never needs
-//! a domain list: whatever the sequence branch resolves is what gets injected.
+//! Domain selection stays with the existing matchers, so this plugin never
+//! needs a domain list: whatever the sequence branch resolves is what gets
+//! injected.
 //!
 //! ```yaml
 //! - tag: bgp_example
@@ -40,8 +41,7 @@ use crate::config::types::PluginConfig;
 use crate::core::context::DnsContext;
 use crate::infra::error::Result;
 use crate::plugin::executor::gobgp::client::GobgpClient;
-use crate::plugin::executor::gobgp::community;
-use crate::plugin::executor::gobgp::observe;
+use crate::plugin::executor::gobgp::{community, observe};
 use crate::plugin::executor::{ExecStep, Executor, ExecutorNext};
 use crate::plugin::{Plugin, PluginFactory, UninitializedPlugin};
 use crate::{continue_next, plugin_factory};

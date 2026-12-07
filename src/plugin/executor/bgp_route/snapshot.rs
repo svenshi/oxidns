@@ -13,8 +13,8 @@
 //!
 //! ```text
 //! # oxidns bgp_route snapshot v1
-//! 10.0.0.1	1799999999	a.example,b.example
-//! 10.0.0.2	-	a.example
+//! 10.0.0.1    1799999999    a.example,b.example
+//! 10.0.0.2    -    a.example
 //! ```
 //!
 //! `-` means "never expires".
@@ -88,10 +88,10 @@ pub(super) fn load(path: &str) -> Vec<Entry> {
 /// Write the snapshot atomically.
 pub(super) fn save(path: &str, entries: &[(IpAddr, Option<u64>, Vec<String>)]) -> Result<()> {
     let target = Path::new(path);
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
 
     let mut body = String::from(HEADER);

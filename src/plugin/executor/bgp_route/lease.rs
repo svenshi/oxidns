@@ -54,10 +54,10 @@ impl LeaseTable {
     ) -> ApplyOutcome {
         let mut outcome = ApplyOutcome::default();
 
-        // A refresh only extends leases. An address that drops out of the answer
-        // is left alone until its own TTL expires: rotating CDN answers would
-        // otherwise withdraw a prefix that clients still hold from cache, and
-        // their traffic would fall back to the physical path.
+        // A refresh only extends leases. An address that drops out of the
+        // answer is left alone until its own TTL expires: rotating CDN answers
+        // would otherwise withdraw a prefix that clients still hold from cache,
+        // and their traffic would fall back to the physical path.
         for observed_addr in &observation.addrs {
             if !is_announceable(observed_addr.addr) {
                 continue;

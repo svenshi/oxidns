@@ -40,10 +40,10 @@ pub(crate) fn extract(context: &DnsContext) -> Option<Observation> {
     }
 
     let response = context.response()?;
-    if let Some(response_question) = response.first_question() {
-        if response_question != question {
-            return None;
-        }
+    if let Some(response_question) = response.first_question()
+        && response_question != question
+    {
+        return None;
     }
 
     let domain = question
