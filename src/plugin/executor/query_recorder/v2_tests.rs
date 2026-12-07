@@ -75,7 +75,7 @@ fn shared_objects_survive_batches_restart_and_reclaim_last_reference() {
     ] {
         assert_eq!(count(&conn, name), 0);
     }
-    assert_eq!(count(&conn, &t.meta), 1);
+    assert_eq!(count(&conn, &t.meta), 2);
 }
 
 #[test]
@@ -217,6 +217,75 @@ fn count_retention_scope_deletes_oldest_records() {
     assert_eq!(count(&conn, &t.records), 0);
     assert_eq!(count(&conn, &t.traces), 0);
     assert_eq!(count(&conn, &t.question_sets), 0);
+}
+
+#[test]
+fn count_eviction_never_reuses_record_ids() {
+    // P2 regression. With retention_size=1, a later-started query can finish
+    // first and receive id 1; an earlier slow query then receives id 2 with an
+    // older created_at_ms. Count eviction keeps id 1 and evicts id 2 (the
+    // current max). SQLite's default max(rowid)+1 would then reassign id 2 to
+    // a different query; ids must stay unique across count-based eviction.
+    let mut conn = Connection::open_in_memory().unwrap();
+    let t = table_names("id_monotonic");
+    create_schema(&mut conn, &t).unwrap();
+
+    let mut later_started_finished_first = sample_record_row();
+    later_started_finished_first.created_at_ms = 2; // query B
+    let ids = write(
+        &mut conn,
+        &t,
+        &[PreparedRecord::new(later_started_finished_first, vec![]).unwrap()],
+    );
+    assert_eq!(ids, vec![1]);
+
+    let mut earlier_started_finished_later = sample_record_row();
+    earlier_started_finished_later.created_at_ms = 1; // query A
+    let ids = write(
+        &mut conn,
+        &t,
+        &[PreparedRecord::new(earlier_started_finished_later, vec![]).unwrap()],
+    );
+    assert_eq!(ids, vec![2]);
+
+    // retention_size=1 count eviction: keep newest (id 1), evict oldest id 2.
+    assert_eq!(
+        delete_batch(&mut conn, &t, CleanupScope::Oldest(1)).unwrap(),
+        1
+    );
+    let remaining: Vec<i64> = conn
+        .prepare(&format!("SELECT id FROM {}", t.records))
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(remaining, vec![1]);
+    // The evicted id 2 must not fall back to `max(rowid)+1`.
+    let max_retained: i64 = conn
+        .query_row(&format!("SELECT MAX(id) FROM {}", t.records), [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(max_retained, 1);
+
+    let mut next_query = sample_record_row();
+    next_query.created_at_ms = 3; // query C
+    let ids = write(
+        &mut conn,
+        &t,
+        &[PreparedRecord::new(next_query, vec![]).unwrap()],
+    );
+    assert_eq!(ids, vec![3], "id 2 must not be reused for a new request");
+    // Distinct queries keep distinct ids; id 1 still points at query B.
+    let count_distinct: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(DISTINCT id) FROM {}", t.records),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count_distinct, count(&conn, &t.records));
 }
 
 #[test]
@@ -393,7 +462,7 @@ fn schema_revision_and_v1_are_isolated() {
     conn.execute(&format!("UPDATE {} SET value='99'", t.meta), [])
         .unwrap();
     assert!(create_schema(&mut conn, &t).is_err());
-    assert_eq!(count(&conn, &t.meta), 1);
+    assert_eq!(count(&conn, &t.meta), 2);
     conn.execute(&format!("DROP TABLE {}", t.question_items), [])
         .unwrap();
     assert!(create_schema(&mut conn, &t).is_err());
