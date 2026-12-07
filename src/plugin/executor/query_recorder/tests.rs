@@ -596,6 +596,94 @@ async fn test_query_recorder_retention_size_enforced_after_flush() {
 }
 
 #[tokio::test]
+async fn test_query_recorder_tail_detail_fallback_after_retention_eviction() {
+    let temp = NamedTempFile::new().unwrap();
+    let config = resolve_config(Some(
+        serde_yaml_ng::to_value(QueryRecorderConfig {
+            path: temp.path().display().to_string(),
+            queue_size: Some(64),
+            batch_size: Some(1),
+            flush_interval_ms: Some(10),
+            memory_tail: Some(16),
+            retention_days: Some(7),
+            retention_size: Some(1),
+            cleanup_interval_hours: Some(1),
+            reader_concurrency: Some(2),
+        })
+        .unwrap(),
+    ))
+    .unwrap();
+    let mut plugin = QueryRecorder::new("tail_detail".to_string(), config);
+    plugin.init_for_test().await.unwrap();
+    let backend = plugin.backend.as_ref().unwrap().clone();
+
+    // Later-started query finishes first; its created_at_ms is newer.
+    backend.enqueue(pending_record(
+        2,
+        101,
+        "later.example.com.",
+        RecordType::A,
+        Ipv4Addr::new(192, 0, 2, 1),
+        Some(Rcode::NoError),
+        None,
+        &[("matcher_later", "matched")],
+    ));
+    flush_backend(&backend).await;
+
+    // Earlier-started slow query finishes later with an older created_at_ms.
+    backend.enqueue(pending_record(
+        1,
+        102,
+        "earlier.example.com.",
+        RecordType::A,
+        Ipv4Addr::new(192, 0, 2, 2),
+        Some(Rcode::NoError),
+        None,
+        &[("matcher_earlier", "matched")],
+    ));
+    flush_backend(&backend).await;
+
+    let conn = open_reader_database(&backend.path).unwrap();
+    let persisted: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM {}", backend.tables.records),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(persisted, 1, "retention_size=1 must evict one row");
+    let evicted_in_sqlite: i64 = conn
+        .query_row(
+            &format!(
+                "SELECT COUNT(*) FROM {} WHERE id = ?1",
+                backend.tables.records
+            ),
+            [2i64],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(evicted_in_sqlite, 0);
+    assert_eq!(backend.tail.lock().unwrap().len(), 2);
+
+    // The persisted id still loads from SQLite.
+    let persisted_detail = super::store::load_record_detail(backend.clone(), 1)
+        .unwrap()
+        .expect("persisted record detail");
+    assert_eq!(persisted_detail.record.request_id, 101);
+
+    // The evicted id is absent from SQLite but still visible in the tail;
+    // detail lookup must fall back to the delivered RecordDetail payload.
+    let evicted_detail = super::store::load_record_detail(backend.clone(), 2)
+        .unwrap()
+        .expect("evicted tail record detail");
+    assert_eq!(evicted_detail.record.id, 2);
+    assert_eq!(evicted_detail.record.request_id, 102);
+    assert_eq!(evicted_detail.steps.len(), 1);
+
+    plugin.destroy().await.unwrap();
+}
+
+#[tokio::test]
 async fn test_query_recorder_manual_clear_reclaims_database_and_wal_space() {
     AppClock::start();
 

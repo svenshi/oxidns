@@ -719,7 +719,11 @@ pub(super) fn load_record_detail(
         .optional()?;
 
     let Some(record) = record else {
-        return Ok(None);
+        // A count-based eviction can remove the SQLite row while its full
+        // RecordDetail is still in the live tail (and therefore still visible
+        // through SSE and `stream?tail=n`). Keep detail lookup working for
+        // those rows instead of returning 404 for a record the client can see.
+        return load_tail_record_detail(&backend, record_id);
     };
 
     let steps = load_steps(&conn, &backend.tables, record.trace_id)?;
@@ -727,6 +731,27 @@ pub(super) fn load_record_detail(
         .pop()
         .ok_or_else(|| DnsError::plugin("query_recorder missing record during assembly"))?;
     Ok(Some(RecordDetail { record, steps }))
+}
+
+// SQLite remains the source of truth for persisted rows. This fallback only
+// covers ids absent from SQLite but still present in this recorder's in-memory
+// tail. With the monotonic record ids from the eviction fix, an evicted id
+// cannot later identify a different request.
+fn load_tail_record_detail(
+    backend: &RecorderBackend,
+    record_id: i64,
+) -> Result<Option<RecordDetail>> {
+    let guard = backend
+        .tail
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Tail is oldest -> newest; prefer the newest detail if an old database
+    // contains duplicate ids.
+    Ok(guard
+        .iter()
+        .rev()
+        .find(|detail| detail.record.id == record_id)
+        .cloned())
 }
 
 // Both CTEs are bounded. The probe row is excluded before any aggregation.
