@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::task::{JoinError, JoinSet};
-use tracing::{Level, debug, event_enabled, warn};
+use tracing::{Level, debug, event_enabled};
 
 use super::bogus::BogusAnswerFilter;
 use super::is_timeout_error;
@@ -176,7 +176,6 @@ impl<'a> SelectionState<'a> {
     }
 
     fn record_error(&mut self, err: DnsError) {
-        warn!("DNS query failed: {}", err);
         self.last_timeout |= is_timeout_error(&err);
         self.last_error = Some(err.to_string());
     }
