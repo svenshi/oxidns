@@ -412,6 +412,11 @@ fn run_cleanup(
 // and failures only log so record writing continues. This keeps the cap
 // effective when batch_size exceeds CLEANUP_BATCH_SIZE instead of letting the
 // excess grow until the periodic cleanup runs.
+//
+// Each batch takes `read_access` + `writer` (not the exclusive `write_access`)
+// and releases them before the next batch. Inline enforcement never VACUums,
+// so WAL readers can keep reading committed snapshots; other recorders sharing
+// the file only wait for one batch at a time instead of the whole loop.
 fn enforce_size_limit(
     conn: &mut Connection,
     tables: &TableNames,
@@ -427,13 +432,16 @@ fn enforce_size_limit(
     }
     let max_batches = wrote_records.div_ceil(CLEANUP_BATCH_SIZE);
     let result: Result<usize> = (|| {
-        // Avoid taking the write lock on idle/within-limit flushes.
+        // Avoid taking any lock on idle/within-limit flushes.
         if excess_records(record_count(conn, tables)?, max_records) == 0 {
             return Ok(0usize);
         }
-        let _access = database_coordinator.write_access()?;
         let mut deleted_total = 0usize;
         for _ in 0..max_batches {
+            // Same lock order as flush_prepared. Dropped at the end of every
+            // iteration so API readers and other writers can interleave.
+            let _access = database_coordinator.read_access()?;
+            let _writer = database_coordinator.writer()?;
             let excess = excess_records(record_count(conn, tables)?, max_records);
             if excess == 0 {
                 break;
@@ -445,8 +453,8 @@ fn enforce_size_limit(
             deleted_total = deleted_total.saturating_add(deleted);
         }
         if deleted_total > 0 {
-            // Reclaim WAL space opportunistically; a busy checkpoint from a
-            // concurrent reader is harmless here.
+            // Reclaim WAL space opportunistically without an app-level lock;
+            // a busy checkpoint from a concurrent reader is harmless here.
             let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE)");
         }
         Ok(deleted_total)
