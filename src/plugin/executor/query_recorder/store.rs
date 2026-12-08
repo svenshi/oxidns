@@ -279,9 +279,12 @@ fn insert_record(
 pub(super) enum CleanupScope {
     /// Records strictly older than a millisecond cutoff (time-based retention).
     OlderThan(i64),
-    /// The oldest N records regardless of age (count-based retention). The
-    /// per-batch limit is clamped to `CLEANUP_BATCH_SIZE` internally.
-    Oldest(usize),
+    /// Every record not among the newest `max_records`, oldest-first, one
+    /// batch. The kept set is `ORDER BY created_at_ms DESC, id DESC LIMIT
+    /// max_records`; this needs no `COUNT(*)` and cannot over-delete below the
+    /// configured cap. `max_records` is rendered as a bare integer, never
+    /// bound input, and clamped to SQLite's i64 LIMIT range.
+    KeepNewest(u64),
     /// Every record (manual clear).
     All,
 }
@@ -290,12 +293,24 @@ pub(super) enum CleanupScope {
 // share one transaction, so a failed batch cannot strand orphaned entries.
 fn delete_batch(conn: &mut Connection, tables: &TableNames, scope: CleanupScope) -> Result<usize> {
     let tx = conn.transaction()?;
-    let (predicate, batch_limit, cutoff_ms) = match scope {
-        CleanupScope::OlderThan(cutoff_ms) => {
-            ("created_at_ms < ?1", CLEANUP_BATCH_SIZE, Some(cutoff_ms))
+    let (predicate, batch_limit, cutoff_ms): (String, usize, Option<i64>) = match scope {
+        CleanupScope::OlderThan(cutoff_ms) => (
+            "created_at_ms < ?1".to_string(),
+            CLEANUP_BATCH_SIZE,
+            Some(cutoff_ms),
+        ),
+        CleanupScope::KeepNewest(max_records) => {
+            let limit = max_records.min(i64::MAX as u64);
+            (
+                format!(
+                    "id NOT IN (SELECT id FROM {} ORDER BY created_at_ms DESC, id DESC LIMIT {})",
+                    tables.records, limit
+                ),
+                CLEANUP_BATCH_SIZE,
+                None,
+            )
         }
-        CleanupScope::Oldest(count) => ("1=1", count.min(CLEANUP_BATCH_SIZE), None),
-        CleanupScope::All => ("1=1", CLEANUP_BATCH_SIZE, None),
+        CleanupScope::All => ("1=1".to_string(), CLEANUP_BATCH_SIZE, None),
     };
     let sql = format!(
         "SELECT id,trace_id,question_set_id FROM {} WHERE {predicate} ORDER BY created_at_ms,id LIMIT {batch_limit}",
@@ -343,21 +358,6 @@ fn delete_batch(conn: &mut Connection, tables: &TableNames, scope: CleanupScope)
     Ok(selected.len())
 }
 
-fn record_count(conn: &Connection, tables: &TableNames) -> Result<i64> {
-    Ok(conn.query_row(
-        &format!("SELECT COUNT(*) FROM {}", tables.records),
-        [],
-        |row| row.get(0),
-    )?)
-}
-
-// The count is only used to size one delete batch; clamp defensively so an
-// unexpected value can neither wrap the subtraction nor overflow the batch.
-fn excess_records(retained: i64, max_records: u64) -> usize {
-    let retained = u64::try_from(retained).unwrap_or(u64::MAX);
-    usize::try_from(retained.saturating_sub(max_records)).unwrap_or(usize::MAX)
-}
-
 fn run_cleanup(
     conn: &mut Connection,
     path: &Path,
@@ -380,11 +380,7 @@ fn run_cleanup(
     }
     if let Some(max_records) = policy.max_records {
         loop {
-            let excess = excess_records(record_count(conn, tables)?, max_records);
-            if excess == 0 {
-                break;
-            }
-            let deleted = delete_batch(conn, tables, CleanupScope::Oldest(excess))?;
+            let deleted = delete_batch(conn, tables, CleanupScope::KeepNewest(max_records))?;
             if deleted == 0 {
                 break;
             }
@@ -403,6 +399,21 @@ fn run_cleanup(
     })
 }
 
+// Cheap indexed probe for "is there any row beyond the newest `max_records`?"
+// Uses `created_at_ms DESC, id DESC` with early exit instead of COUNT(*), and
+// does not take any app-level lock so within-limit flushes stay free.
+fn has_excess_records(conn: &Connection, tables: &TableNames, max_records: u64) -> Result<bool> {
+    let limit = max_records.min(i64::MAX as u64);
+    Ok(conn.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM {} ORDER BY created_at_ms DESC, id DESC LIMIT 1 OFFSET {})",
+            tables.records, limit
+        ),
+        [],
+        |row| row.get::<_, i64>(0).map(|value| value != 0),
+    )?)
+}
+
 // Writer-thread inline enforcement: keeps the persisted record count at
 // `retention_size` between periodic cleanups so flash-constrained hosts can
 // bound disk usage below one `cleanup_interval_hours` window regardless of
@@ -417,6 +428,11 @@ fn run_cleanup(
 // and releases them before the next batch. Inline enforcement never VACUums,
 // so WAL readers can keep reading committed snapshots; other recorders sharing
 // the file only wait for one batch at a time instead of the whole loop.
+//
+// The kept set is derived directly with `CleanupScope::KeepNewest`, so no
+// `COUNT(*)` is needed to size a batch: a cheap indexed existence probe skips
+// the lock on within-limit flushes, and each delete batch simply removes the
+// oldest rows outside the newest `retention_size`.
 fn enforce_size_limit(
     conn: &mut Connection,
     tables: &TableNames,
@@ -432,8 +448,8 @@ fn enforce_size_limit(
     }
     let max_batches = wrote_records.div_ceil(CLEANUP_BATCH_SIZE);
     let result: Result<usize> = (|| {
-        // Avoid taking any lock on idle/within-limit flushes.
-        if excess_records(record_count(conn, tables)?, max_records) == 0 {
+        // Indexed probe, no COUNT(*) and no lock for within-limit flushes.
+        if !has_excess_records(conn, tables, max_records)? {
             return Ok(0usize);
         }
         let mut deleted_total = 0usize;
@@ -442,11 +458,7 @@ fn enforce_size_limit(
             // iteration so API readers and other writers can interleave.
             let _access = database_coordinator.read_access()?;
             let _writer = database_coordinator.writer()?;
-            let excess = excess_records(record_count(conn, tables)?, max_records);
-            if excess == 0 {
-                break;
-            }
-            let deleted = delete_batch(conn, tables, CleanupScope::Oldest(excess))?;
+            let deleted = delete_batch(conn, tables, CleanupScope::KeepNewest(max_records))?;
             if deleted == 0 {
                 break;
             }

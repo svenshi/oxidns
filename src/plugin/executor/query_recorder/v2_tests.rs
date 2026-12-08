@@ -177,6 +177,25 @@ fn failed_insert_and_failed_reclamation_roll_back_whole_batch() {
 }
 
 #[test]
+fn has_excess_records_probe_matches_limit() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let t = table_names("has_excess");
+    create_schema(&mut conn, &t).unwrap();
+    assert!(!has_excess_records(&conn, &t, 1).unwrap());
+
+    for created_at_ms in 1..=4i64 {
+        let mut row = sample_record_row();
+        row.created_at_ms = created_at_ms;
+        write(&mut conn, &t, &[PreparedRecord::new(row, vec![]).unwrap()]);
+    }
+
+    assert!(!has_excess_records(&conn, &t, 4).unwrap());
+    assert!(!has_excess_records(&conn, &t, u64::MAX).unwrap());
+    assert!(has_excess_records(&conn, &t, 3).unwrap());
+    assert!(has_excess_records(&conn, &t, 0).unwrap());
+}
+
+#[test]
 fn count_retention_scope_deletes_oldest_records() {
     let mut conn = Connection::open_in_memory().unwrap();
     let t = table_names("count_scope");
@@ -187,14 +206,16 @@ fn count_retention_scope_deletes_oldest_records() {
         write(&mut conn, &t, &[PreparedRecord::new(row, vec![]).unwrap()]);
     }
 
+    // A cap above the row count is a no-op; no COUNT(*) is needed.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::Oldest(0)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(10)).unwrap(),
         0
     );
     assert_eq!(count(&conn, &t.records), 4);
 
+    // Keep exactly the newest N records; never over-delete below N.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::Oldest(2)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(2)).unwrap(),
         2
     );
     let remaining: Vec<i64> = conn
@@ -208,10 +229,21 @@ fn count_retention_scope_deletes_oldest_records() {
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(remaining, vec![3, 4]);
+    // Shared dictionary entries still referenced by survivors remain.
+    assert_eq!(count(&conn, &t.traces), 1);
+    assert_eq!(count(&conn, &t.question_sets), 1);
 
-    // An oversized count is clamped to one batch and removes only what is left.
+    // Second pass converges to no further work.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::Oldest(10_000)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(2)).unwrap(),
+        0
+    );
+    assert_eq!(count(&conn, &t.records), 2);
+
+    // Internal boundary: keep none deletes the rest and reclaims orphans.
+    // Config validation rejects retention_size = 0; production never uses it.
+    assert_eq!(
+        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(0)).unwrap(),
         2
     );
     assert_eq!(count(&conn, &t.records), 0);
@@ -250,7 +282,7 @@ fn count_eviction_never_reuses_record_ids() {
 
     // retention_size=1 count eviction: keep newest (id 1), evict oldest id 2.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::Oldest(1)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(1)).unwrap(),
         1
     );
     let remaining: Vec<i64> = conn
