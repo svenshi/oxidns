@@ -65,10 +65,18 @@ def entry(report, section):
 
 
 def validate(report, identifier, iterations, kind):
-    metadata = report['user_metadata']
-    if (metadata['criterion_benchmark'], metadata['criterion_iterations']) != (identifier, str(iterations)):
+    meta = report['meta']
+    criterion = meta.get('criterion')
+    if criterion is None:
+        # Reports from older hotpath versions stored Criterion identity here.
+        metadata = report.get('user_metadata', {})
+        identity_matches = (metadata.get('criterion_benchmark'), metadata.get('criterion_iterations')) == (
+            identifier, str(iterations))
+    else:
+        identity_matches = (criterion.get('benchmark'), criterion.get('iterations')) == (identifier, iterations)
+    if not identity_matches:
         raise ValueError('report benchmark/iteration identity mismatch')
-    if report['meta']['run'] != kind:
+    if meta['run'] != kind:
         raise ValueError(f'expected {kind} report')
     section = 'functions_timing' if kind == 'native' else 'functions_icount'
     row = entry(report, section)

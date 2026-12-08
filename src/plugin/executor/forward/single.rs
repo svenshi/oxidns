@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
+use super::bogus::BogusAnswerFilter;
 use super::is_timeout_error;
 use super::metrics::ForwardMetrics;
 use crate::core::context::DnsContext;
@@ -30,6 +31,9 @@ pub(super) struct SingleDnsForwarder {
 
     /// Whether to stop the executor chain after a successful upstream response.
     pub(super) short_circuit: bool,
+
+    /// Upstream answers matching these rules are discarded.
+    pub(super) bogus: BogusAnswerFilter,
 
     pub(super) metrics: Arc<ForwardMetrics>,
 }
@@ -59,6 +63,25 @@ impl Executor for SingleDnsForwarder {
         self.metrics.record_upstream_start(0);
         match self.upstream.query(context.request.clone()).await {
             Ok(res) => {
+                if let Some(bogus_ip) = self.bogus.bogus_answer_ip(&res) {
+                    // The upstream did respond, so keep its success/latency
+                    // counters, but the answer itself is unusable.
+                    self.metrics.record_upstream_success(0, start_ms);
+                    self.metrics.record_bogus_answer(0);
+                    self.metrics.record_error(start_ms, false);
+                    let upstream = &self.upstream.connection_info().raw_addr;
+                    debug!(
+                        plugin_tag = %self.tag,
+                        %upstream,
+                        question = ?context.request.first_question(),
+                        answer_ip = %bogus_ip,
+                        "discarded bogus answer"
+                    );
+                    return Err(DnsError::plugin(format!(
+                        "forward plugin '{}' discarded bogus answer from upstream '{}'",
+                        self.tag, upstream
+                    )));
+                }
                 context.set_response(res);
                 self.metrics.record_success(start_ms);
                 self.metrics.record_upstream_success(0, start_ms);
@@ -68,7 +91,8 @@ impl Executor for SingleDnsForwarder {
                 self.metrics.record_error(start_ms, timeout);
                 self.metrics.record_upstream_error(0, start_ms, timeout);
                 warn!(
-                    "DNS query failed - source: {}, queries: {:?}, id: {}, reason: {}",
+                    "DNS query failed - upstream: {}, source: {}, queries: {:?}, id: {}, reason: {}",
+                    super::upstream_log_name(self.upstream.connection_info()),
                     context.peer_addr(),
                     context.request.questions(),
                     context.request.id(),

@@ -23,6 +23,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 use tokio::sync::mpsc;
+use tracing::warn;
 
 use crate::infra::clock::AppClock;
 
@@ -170,7 +171,7 @@ pub struct AppController {
     config_path: PathBuf,
     state: Mutex<ControlState>,
     command_tx: mpsc::UnboundedSender<ControlCommand>,
-    sysinfo: Mutex<System>,
+    sysinfo: Mutex<Option<System>>,
     #[cfg(windows)]
     windows_memory_sampler: WindowsMemorySampler,
 }
@@ -234,10 +235,23 @@ impl AppController {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let pid = Pid::from_u32(std::process::id());
         let refresh_kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
-        let mut sys =
-            System::new_with_specifics(RefreshKind::nothing().with_processes(refresh_kind));
-        // Prime the CPU baseline so the first real sample isn't always 0%.
-        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), false, refresh_kind);
+        let sys =
+            match System::new_with_specifics(RefreshKind::nothing().with_processes(refresh_kind)) {
+                Ok(mut sys) => {
+                    // Prime the CPU baseline so the first real sample isn't
+                    // always 0%.
+                    sys.refresh_processes_specifics(
+                        ProcessesToUpdate::Some(&[pid]),
+                        false,
+                        refresh_kind,
+                    );
+                    Some(sys)
+                }
+                Err(error) => {
+                    warn!(%error, "Failed to initialize process metrics");
+                    None
+                }
+            };
         (
             Arc::new(Self {
                 started_at_ms: AppClock::elapsed_millis(),
@@ -256,22 +270,26 @@ impl AppController {
         let pid = Pid::from_u32(std::process::id());
         let (cpu_percent, working_set_bytes, system_memory_total_mb) = {
             let mut sys = self.sysinfo.lock().expect("sysinfo poisoned");
-            sys.refresh_memory();
-            sys.refresh_processes_specifics(
-                ProcessesToUpdate::Some(&[pid]),
-                false,
-                ProcessRefreshKind::nothing().with_cpu().with_memory(),
-            );
-            let cpu_count = sys.cpus().len().max(1) as f32;
-            let (cpu_percent, working_set_bytes) = sys
-                .process(pid)
-                .map(|p| (p.cpu_usage() / cpu_count, p.memory()))
-                .unwrap_or((0.0, 0));
-            (
-                cpu_percent,
-                working_set_bytes,
-                sys.total_memory() / 1_048_576,
-            )
+            sys.as_mut()
+                .map(|sys| {
+                    sys.refresh_memory();
+                    sys.refresh_processes_specifics(
+                        ProcessesToUpdate::Some(&[pid]),
+                        false,
+                        ProcessRefreshKind::nothing().with_cpu().with_memory(),
+                    );
+                    let cpu_count = sys.cpus().len().max(1) as f32;
+                    let (cpu_percent, working_set_bytes) = sys
+                        .process(pid)
+                        .map(|p| (p.cpu_usage() / cpu_count, p.memory()))
+                        .unwrap_or((0.0, 0));
+                    (
+                        cpu_percent,
+                        working_set_bytes,
+                        sys.total_memory() / 1_048_576,
+                    )
+                })
+                .unwrap_or_default()
         };
         #[cfg(windows)]
         let (memory_bytes, memory_kind) = self.windows_memory_sampler.sample(working_set_bytes);
