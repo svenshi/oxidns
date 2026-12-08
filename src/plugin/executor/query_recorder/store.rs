@@ -291,6 +291,8 @@ pub(super) enum CleanupScope {
 
 // Record deletion and reclamation of only the affected dictionary entries
 // share one transaction, so a failed batch cannot strand orphaned entries.
+// A single DELETE ... RETURNING removes the selected rows and yields the ids
+// needed for dictionary reclamation; no separate SELECT + per-id DELETE loop.
 fn delete_batch(conn: &mut Connection, tables: &TableNames, scope: CleanupScope) -> Result<usize> {
     let tx = conn.transaction()?;
     let (predicate, batch_limit, cutoff_ms): (String, usize, Option<i64>) = match scope {
@@ -313,28 +315,27 @@ fn delete_batch(conn: &mut Connection, tables: &TableNames, scope: CleanupScope)
         CleanupScope::All => ("1=1".to_string(), CLEANUP_BATCH_SIZE, None),
     };
     let sql = format!(
-        "SELECT id,trace_id,question_set_id FROM {} WHERE {predicate} ORDER BY created_at_ms,id LIMIT {batch_limit}",
-        tables.records
+        "DELETE FROM {records}
+         WHERE id IN (
+             SELECT id FROM {records}
+             WHERE {predicate}
+             ORDER BY created_at_ms, id
+             LIMIT {batch_limit}
+         )
+         RETURNING id, trace_id, question_set_id",
+        records = tables.records,
     );
     let mut stmt = tx.prepare(&sql)?;
-    let mut rows = stmt.query(params_from_iter(cutoff_ms))?;
-    let mut selected = Vec::new();
-    while let Some(row) = rows.next()? {
-        selected.push((
-            row.get::<_, i64>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, i64>(2)?,
-        ));
-    }
-    drop(rows);
+    let selected = stmt
+        .query_map(params_from_iter(cutoff_ms), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
-    {
-        let mut delete =
-            tx.prepare_cached(&format!("DELETE FROM {} WHERE id=?1", tables.records))?;
-        for (id, _, _) in &selected {
-            delete.execute([id])?;
-        }
-    }
     for (dictionary, column, mut candidates) in [
         (
             &tables.traces,
