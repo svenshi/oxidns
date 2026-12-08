@@ -196,8 +196,17 @@ fn test_open_reader_database_uses_low_memory_read_pragmas() {
     }
 
     let conn = open_reader_database(temp.path()).unwrap();
+    // WAL mode is read from the database header; reader connections need not
+    // re-issue `PRAGMA journal_mode=WAL` on every request.
+    let journal_mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode, "wal");
     let query_only: i64 = conn
         .query_row("PRAGMA query_only", [], |row| row.get(0))
+        .unwrap();
+    let foreign_keys: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
         .unwrap();
     let cache_size: i64 = conn
         .query_row("PRAGMA cache_size", [], |row| row.get(0))
@@ -210,6 +219,8 @@ fn test_open_reader_database_uses_low_memory_read_pragmas() {
         .unwrap();
 
     assert_eq!(query_only, 1);
+    // Defense-in-depth: useless for pure SELECT, cheap for pooled writers.
+    assert_eq!(foreign_keys, 1);
     assert_eq!(cache_size, -4096);
     assert_eq!(mmap_size, 0);
     assert_eq!(temp_store, 1);

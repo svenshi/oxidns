@@ -63,11 +63,16 @@ pub(super) fn open_reader_database(path: &Path) -> rusqlite::Result<Connection> 
     // Reader connections back WebUI list/stat/detail endpoints. They should
     // not reserve a large per-connection cache or mmap window, because several
     // dashboard requests can run at once against a large recorder database.
+    //
+    // Keep the read-only contract, low memory footprint, and FK checks as
+    // defense-in-depth if a pooled reader connection is ever reused for writes.
+    // `query_only=ON` is the primary guard; `foreign_keys=ON` costs one pragma
+    // and prevents silent FK bypass in that future case. `journal_mode` and
+    // `synchronous` are dropped: WAL comes from the database header set by the
+    // writer at init, and a read-only connection never syncs writes.
     conn.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         PRAGMA synchronous=NORMAL;
+        "PRAGMA query_only=ON;
          PRAGMA foreign_keys=ON;
-         PRAGMA query_only=ON;
          PRAGMA temp_store=FILE;
          PRAGMA cache_size=-4096;
          PRAGMA mmap_size=0;",
