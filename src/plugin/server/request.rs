@@ -9,11 +9,96 @@ use std::sync::Arc;
 use tracing::{Level, debug, event_enabled, warn};
 
 use super::metrics::ServerMetrics;
+use crate::core::context::DnsContext;
 pub use crate::core::context::RequestMeta;
-use crate::core::context::{DnsContext, OriginalQuery};
 use crate::infra::network::ip::normalize_ipv4_mapped_socket_addr;
 use crate::plugin::executor::{ExecStep, Executor};
 use crate::proto::{Edns, Message, MessageType, Opcode, Question, Rcode};
+
+/// Server-relevant state of the request exactly as the client sent it.
+///
+/// `DnsContext::request` is mutable plugin surface (`request_mut`,
+/// `replace_request`, subquery result application), so executors may legally
+/// rewrite or replace it mid-pipeline. Server-level response fixes compare
+/// against this local snapshot instead of the live request. The capture is
+/// allocation-free for the single-question case: `Question::clone` only bumps
+/// the `Name`'s `Arc`.
+#[derive(Debug, Clone)]
+struct ClientQuerySnapshot {
+    id: u16,
+    opcode: Opcode,
+    recursion_desired: bool,
+    checking_disabled: bool,
+    /// `None` when the ingress request carried no EDNS.
+    edns_do: Option<bool>,
+    questions: ClientQuestions,
+}
+
+#[derive(Debug, Clone)]
+enum ClientQuestions {
+    None,
+    Single(Question),
+    Many(Vec<Question>),
+}
+
+impl ClientQuestions {
+    #[inline]
+    fn as_slice(&self) -> &[Question] {
+        match self {
+            Self::None => &[],
+            Self::Single(question) => std::slice::from_ref(question),
+            Self::Many(questions) => questions,
+        }
+    }
+}
+
+impl ClientQuerySnapshot {
+    #[inline]
+    fn capture(request: &Message) -> Self {
+        Self {
+            id: request.id(),
+            opcode: request.opcode(),
+            recursion_desired: request.recursion_desired(),
+            checking_disabled: request.checking_disabled(),
+            edns_do: request.edns().as_ref().map(|edns| edns.flags().dnssec_ok),
+            questions: match request.questions() {
+                [] => ClientQuestions::None,
+                [question] => ClientQuestions::Single(question.clone()),
+                many => ClientQuestions::Many(many.to_vec()),
+            },
+        }
+    }
+
+    #[inline]
+    fn id(&self) -> u16 {
+        self.id
+    }
+
+    #[inline]
+    fn opcode(&self) -> Opcode {
+        self.opcode
+    }
+
+    #[inline]
+    fn recursion_desired(&self) -> bool {
+        self.recursion_desired
+    }
+
+    #[inline]
+    fn checking_disabled(&self) -> bool {
+        self.checking_disabled
+    }
+
+    #[inline]
+    fn edns_do(&self) -> Option<bool> {
+        self.edns_do
+    }
+
+    #[inline]
+    fn questions(&self) -> &[Question] {
+        self.questions.as_slice()
+    }
+}
 
 #[derive(Debug)]
 pub struct RequestHandle {
@@ -56,6 +141,9 @@ impl RequestHandle {
     ) -> RequestResult {
         let metrics_start = self.metrics.as_ref().map(|m| m.on_request_start());
 
+        // Capture the client-facing state before the executor pipeline can
+        // rewrite or replace `context.request`.
+        let client_query = ClientQuerySnapshot::capture(&msg);
         let mut context = DnsContext::new(normalize_ipv4_mapped_socket_addr(src_addr), msg);
         self.apply_request_meta(&mut context, meta);
 
@@ -90,7 +178,7 @@ impl RequestHandle {
 
         let (mut response, exit) = if let Some(rcode) = ingress_error {
             (
-                self.build_base_response(&context, rcode),
+                self.build_base_response(&client_query, rcode),
                 RequestExit::Controlled,
             )
         } else {
@@ -106,7 +194,7 @@ impl RequestHandle {
                     };
                     let response = context
                         .take_response()
-                        .unwrap_or_else(|| self.build_empty_response(&context));
+                        .unwrap_or_else(|| self.build_empty_response(&client_query));
                     (response, exit)
                 }
                 Err(e) => {
@@ -117,12 +205,15 @@ impl RequestHandle {
                         context.request.id(),
                         e
                     );
-                    (self.build_servfail_response(&context), RequestExit::Failed)
+                    (
+                        self.build_servfail_response(&client_query),
+                        RequestExit::Failed,
+                    )
                 }
             }
         };
 
-        Self::finalize_response(context.original_query(), &mut response);
+        Self::finalize_response(&client_query, &mut response);
 
         if event_enabled!(Level::DEBUG) {
             debug!(
@@ -156,50 +247,52 @@ impl RequestHandle {
     }
 
     #[inline]
-    fn build_servfail_response(&self, context: &DnsContext) -> Message {
-        self.build_base_response(context, Rcode::ServFail)
+    fn build_servfail_response(&self, client_query: &ClientQuerySnapshot) -> Message {
+        self.build_base_response(client_query, Rcode::ServFail)
     }
 
     #[inline]
-    fn build_empty_response(&self, context: &DnsContext) -> Message {
-        self.build_base_response(context, Rcode::NoError)
+    fn build_empty_response(&self, client_query: &ClientQuerySnapshot) -> Message {
+        self.build_base_response(client_query, Rcode::NoError)
     }
 
     #[inline]
-    fn build_base_response(&self, context: &DnsContext, rcode: Rcode) -> Message {
-        // Base responses must be built from the ingress snapshot: the live
+    fn build_base_response(&self, client_query: &ClientQuerySnapshot, rcode: Rcode) -> Message {
+        // Base responses must be built from the client query snapshot: the live
         // request may have been rewritten or replaced downstream, and a
         // mismatched id, opcode, or question would make clients drop the
         // response.
-        let original = context.original_query();
-        let (recursion_desired, checking_disabled) = if original.opcode() == Opcode::Query {
-            (original.recursion_desired(), original.checking_disabled())
+        let (recursion_desired, checking_disabled) = if client_query.opcode() == Opcode::Query {
+            (
+                client_query.recursion_desired(),
+                client_query.checking_disabled(),
+            )
         } else {
             (false, false)
         };
         let mut response = Message::new();
-        response.set_id(original.id());
+        response.set_id(client_query.id());
         response.set_message_type(MessageType::Response);
-        response.set_opcode(original.opcode());
+        response.set_opcode(client_query.opcode());
         response.set_recursion_desired(recursion_desired);
         response.set_checking_disabled(checking_disabled);
         response.set_rcode(rcode);
         response
             .questions_mut()
-            .extend(original.questions().iter().cloned());
+            .extend(client_query.questions().iter().cloned());
         response
     }
 
     /// Apply server-level RFC fixes to every outbound response.
     ///
-    /// `original` is the ingress snapshot (`context.original_query`), not the
-    /// live `context.request`, which plugins may legally rewrite or replace
-    /// mid-pipeline. Question echo and the EDNS DO-bit copy must both reflect
-    /// what the client actually sent.
-    fn finalize_response(original: &OriginalQuery, response: &mut Message) {
+    /// `client_query` is the ingress snapshot captured in `handle_request`,
+    /// not the live `DnsContext::request`, which plugins may legally rewrite
+    /// or replace mid-pipeline. Question echo and the EDNS DO-bit copy must
+    /// both reflect what the client actually sent.
+    fn finalize_response(client_query: &ClientQuerySnapshot, response: &mut Message) {
         response.set_recursion_available(true);
 
-        if let Some(dnssec_ok) = original.edns_do()
+        if let Some(dnssec_ok) = client_query.edns_do()
             && response.edns().is_none()
         {
             let mut edns = Edns::new();
@@ -207,7 +300,7 @@ impl RequestHandle {
             response.set_edns(edns);
         }
 
-        Self::restore_question_echo(original.questions(), response);
+        Self::restore_question_echo(client_query.questions(), response);
     }
 
     /// Restore the request's original question spelling in the response.
@@ -219,29 +312,29 @@ impl RequestHandle {
     /// randomization (RFC 7626) depend on the echoed case, so align it before
     /// the response leaves the server. The common case only swaps `Name`
     /// handles; a length mismatch rebuilds the question section from the
-    /// request.
-    fn restore_question_echo(original_questions: &[Question], response: &mut Message) {
+    /// client query snapshot.
+    fn restore_question_echo(client_questions: &[Question], response: &mut Message) {
         let response_questions = response.questions_mut();
 
-        if response_questions.len() != original_questions.len() {
+        if response_questions.len() != client_questions.len() {
             response_questions.clear();
-            response_questions.extend(original_questions.iter().cloned());
+            response_questions.extend(client_questions.iter().cloned());
             return;
         }
 
-        for (response_question, request_question) in
-            response_questions.iter_mut().zip(original_questions)
+        for (response_question, client_question) in
+            response_questions.iter_mut().zip(client_questions)
         {
-            // A question that differs from the request even case-insensitively
-            // (e.g. a broken upstream answering a different name) is left
-            // as-is on purpose: rewriting it would hide the mismatch while the
-            // answers still cannot satisfy the query, and clients drop such a
-            // response anyway.
-            if response_question.name() == request_question.name()
-                && response_question.qtype() == request_question.qtype()
-                && response_question.qclass() == request_question.qclass()
+            // A question that differs from the client query even
+            // case-insensitively (e.g. a broken upstream answering a different
+            // name) is left as-is on purpose: rewriting it would hide the
+            // mismatch while the answers still cannot satisfy the query, and
+            // clients drop such a response anyway.
+            if response_question.name() == client_question.name()
+                && response_question.qtype() == client_question.qtype()
+                && response_question.qclass() == client_question.qclass()
             {
-                response_question.set_name(request_question.name().clone());
+                response_question.set_name(client_question.name().clone());
             }
         }
     }
@@ -561,7 +654,7 @@ mod tests {
 
         let mut response = Message::new();
         response.set_id(33);
-        RequestHandle::finalize_response(&OriginalQuery::capture(&request), &mut response);
+        RequestHandle::finalize_response(&ClientQuerySnapshot::capture(&request), &mut response);
 
         assert!(response.recursion_available());
         assert_eq!(encoded_question_fqdn(&response), "WWW.Example.COM.");
