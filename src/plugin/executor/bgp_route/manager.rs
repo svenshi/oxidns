@@ -8,9 +8,10 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use super::config::BgpRouteConfig;
@@ -21,11 +22,15 @@ use crate::plugin::executor::gobgp::observe::Observation;
 use crate::plugin::executor::gobgp::path::{host_route, withdraw};
 use crate::plugin::executor::gobgp::proto::{Family, Path};
 use crate::plugin::executor::gobgp::rib;
+use crate::plugin::provider::Provider;
+use crate::proto::Name;
 
 const EXPIRE_TICK: Duration = Duration::from_secs(1);
 const MIN_RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 /// Upper bound for cleanup on shutdown, including any in-flight gRPC call.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Floor for the polled membership sweep; change notifications also trigger it.
+const MIN_DOMAIN_PRUNE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Messages accepted by the manager task.
 pub(super) enum Command {
@@ -46,12 +51,22 @@ pub(super) struct RouteManager {
 }
 
 impl RouteManager {
-    pub(super) fn start(tag: String, config: BgpRouteConfig, client: GobgpClient) -> Self {
+    pub(super) fn start(
+        tag: String,
+        config: BgpRouteConfig,
+        client: GobgpClient,
+        domain_set: Option<Arc<dyn Provider>>,
+    ) -> Self {
+        let change = domain_set
+            .as_ref()
+            .and_then(|provider| provider.change_receiver());
         let (tx, rx) = mpsc::channel(config.queue_capacity.max(1));
         let manager = Manager {
             tag,
             config,
             client,
+            domain_set,
+            change,
             leases: LeaseTable::new(),
         };
         let task = tokio::spawn(async move { manager.run(rx).await });
@@ -80,6 +95,10 @@ struct Manager {
     tag: String,
     config: BgpRouteConfig,
     client: GobgpClient,
+    /// Optional domain provider gating lease retention.
+    domain_set: Option<Arc<dyn Provider>>,
+    /// Provider change signal that triggers an immediate sweep.
+    change: Option<watch::Receiver<u64>>,
     leases: LeaseTable,
 }
 
@@ -90,9 +109,27 @@ fn now_secs() -> u64 {
         .unwrap_or_default()
 }
 
+/// Wait for the next provider change, or forever when none is available.
+async fn wait_for_provider_change(change: &mut Option<watch::Receiver<u64>>) {
+    match change {
+        Some(receiver) => {
+            if receiver.changed().await.is_err() {
+                // The provider is being torn down; stop watching so this arm
+                // cannot spin on a closed channel.
+                *change = None;
+            }
+        }
+        None => std::future::pending::<()>().await,
+    }
+}
+
 impl Manager {
     async fn run(mut self, mut rx: mpsc::Receiver<Command>) {
+        let mut change = self.change.take();
         self.restore().await;
+        // Retire restored leases whose domains already left the set before the
+        // reconcile pass can re-announce them.
+        self.prune_removed_domains().await;
         self.reconcile().await;
 
         let mut expire_tick = tokio::time::interval(EXPIRE_TICK);
@@ -100,10 +137,17 @@ impl Manager {
         let mut reconcile_tick =
             tokio::time::interval(self.config.reconcile_interval.max(MIN_RECONCILE_INTERVAL));
         reconcile_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        // The first tick of both intervals fires immediately; the startup pass
+        let mut prune_tick = tokio::time::interval(
+            self.config
+                .domain_prune_interval
+                .max(MIN_DOMAIN_PRUNE_INTERVAL),
+        );
+        prune_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // The first tick of each interval fires immediately; the startup pass
         // above already covered it.
         expire_tick.tick().await;
         reconcile_tick.tick().await;
+        prune_tick.tick().await;
 
         loop {
             tokio::select! {
@@ -121,6 +165,8 @@ impl Manager {
                 }
                 _ = expire_tick.tick() => self.expire().await,
                 _ = reconcile_tick.tick() => self.reconcile().await,
+                _ = prune_tick.tick() => self.prune_removed_domains().await,
+                _ = wait_for_provider_change(&mut change) => self.prune_removed_domains().await,
             }
         }
 
@@ -206,6 +252,36 @@ impl Manager {
             .collect();
         if let Err(e) = self.client.apply_paths(batch).await {
             tracing::warn!(plugin = %self.tag, error = %e, "bgp_route expire withdraw failed");
+        }
+        self.persist();
+    }
+
+    /// Withdraw leases whose reporting domains all left the associated set.
+    ///
+    /// This is the only path that retires a route before its TTL: a domain that
+    /// was removed from the set can no longer justify the retention window, so
+    /// every address it solely supported is withdrawn at the next sweep.
+    async fn prune_removed_domains(&mut self) {
+        let Some(provider) = self.domain_set.as_ref() else {
+            return;
+        };
+        let dropped = self.leases.prune_domains(|domain| {
+            Name::from_ascii(domain).is_ok_and(|name| provider.contains_name(&name))
+        });
+        if dropped.is_empty() {
+            return;
+        }
+        tracing::info!(
+            plugin = %self.tag,
+            count = dropped.len(),
+            "bgp_route withdrawing routes for domains removed from domain_set"
+        );
+        let batch: Vec<Path> = dropped
+            .into_iter()
+            .map(|address| withdraw(address, self.config.identifier))
+            .collect();
+        if let Err(e) = self.client.apply_paths(batch).await {
+            tracing::warn!(plugin = %self.tag, error = %e, "bgp_route domain prune withdraw failed");
         }
         self.persist();
     }

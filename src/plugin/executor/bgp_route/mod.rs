@@ -4,8 +4,10 @@
 //! `bgp_route` executor: DNS answers to GoBGP host routes.
 //!
 //! Domain selection stays with the existing matchers, so this plugin never
-//! needs a domain list: whatever the sequence branch resolves is what gets
-//! injected.
+//! needs a domain list of its own: whatever the sequence branch resolves is
+//! what gets injected. When `domain_set` names a domain provider, retention is
+//! also tied to membership: a domain removed from that set stops holding routes
+//! instead of ageing them out over its remaining lease.
 //!
 //! ```yaml
 //! - tag: bgp_example
@@ -13,6 +15,7 @@
 //!   args:
 //!     address: "127.0.0.1:50051"
 //!     community: "64512:100"     # optional
+//!     domain_set: "corp_domains" # optional; drop routes when a domain leaves
 //!     nexthop4: "192.0.2.254"    # required to inject IPv4
 //!     nexthop6: "2001:db8::1"    # required to inject IPv6
 //!     ttl:
@@ -39,10 +42,12 @@ use self::config::BgpRouteConfig;
 use self::manager::{Command, RouteManager};
 use crate::config::types::PluginConfig;
 use crate::core::context::DnsContext;
-use crate::infra::error::Result;
+use crate::infra::error::{DnsError, Result};
+use crate::plugin::dependency::DependencySpec;
 use crate::plugin::executor::gobgp::client::GobgpClient;
 use crate::plugin::executor::gobgp::{community, observe};
 use crate::plugin::executor::{ExecStep, Executor, ExecutorNext};
+use crate::plugin::provider::Provider;
 use crate::plugin::{Plugin, PluginFactory, UninitializedPlugin};
 use crate::{continue_next, plugin_factory};
 
@@ -70,17 +75,38 @@ impl fmt::Debug for BgpRouteExecutor {
     }
 }
 
+impl BgpRouteExecutor {
+    /// Resolve the optional domain provider that gates lease retention.
+    fn resolve_domain_set(
+        &self,
+        context: &crate::plugin::PluginInitContext<'_>,
+    ) -> Result<Option<Arc<dyn Provider>>> {
+        let Some(tag) = self.config.domain_set.as_deref() else {
+            return Ok(None);
+        };
+        let provider = context.provider("args.domain_set", tag)?;
+        if !provider.supports_domain_matching() {
+            return Err(DnsError::plugin(format!(
+                "bgp_route '{}' field 'args.domain_set' expects a provider that supports domain matching, but '{}' does not",
+                self.tag, tag
+            )));
+        }
+        Ok(Some(provider))
+    }
+}
+
 #[async_trait]
 impl Plugin for BgpRouteExecutor {
     fn tag(&self) -> &str {
         &self.tag
     }
 
-    async fn init(&mut self, _context: &crate::plugin::PluginInitContext<'_>) -> Result<()> {
+    async fn init(&mut self, context: &crate::plugin::PluginInitContext<'_>) -> Result<()> {
         if self.sender.is_some() {
             return Ok(());
         }
 
+        let domain_set = self.resolve_domain_set(context)?;
         let client = GobgpClient::connect(
             &self.config.address,
             self.config.connect_timeout,
@@ -88,7 +114,8 @@ impl Plugin for BgpRouteExecutor {
         )
         .await?;
 
-        let manager = RouteManager::start(self.tag.clone(), (*self.config).clone(), client);
+        let manager =
+            RouteManager::start(self.tag.clone(), (*self.config).clone(), client, domain_set);
         let sender = manager.sender();
         if let Ok(mut slot) = self.manager.lock() {
             *slot = Some(manager);
@@ -100,6 +127,7 @@ impl Plugin for BgpRouteExecutor {
             address = %self.config.address,
             identifier = self.config.identifier,
             community = %describe_community(self.config.community),
+            domain_set = ?self.config.domain_set,
             async_mode = self.config.async_mode,
             "bgp_route started"
         );
@@ -185,6 +213,12 @@ impl Executor for BgpRouteExecutor {
 pub struct BgpRouteFactory;
 
 impl PluginFactory for BgpRouteFactory {
+    fn get_dependency_specs(&self, plugin_config: &PluginConfig) -> Vec<DependencySpec> {
+        config::domain_set_tag(plugin_config)
+            .map(|tag| vec![DependencySpec::provider("args.domain_set", tag)])
+            .unwrap_or_default()
+    }
+
     fn create(
         &self,
         plugin_config: &PluginConfig,

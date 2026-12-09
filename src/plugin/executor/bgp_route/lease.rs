@@ -100,6 +100,30 @@ impl LeaseTable {
         expired
     }
 
+    /// Drop reporting domains that no longer satisfy `keep`.
+    ///
+    /// Returns addresses whose lease lost every reporting domain. A lease is
+    /// kept while at least one of its domains survives, so an address shared by
+    /// several domains outlives the removal of one. Leases with no recorded
+    /// domain (configured persistent routes and snapshot entries that never
+    /// carried one) are left untouched, because no domain can justify or revoke
+    /// them.
+    pub(super) fn prune_domains(&mut self, keep: impl Fn(&str) -> bool) -> Vec<IpAddr> {
+        let mut dropped = Vec::new();
+        self.leases.retain(|address, lease| {
+            if lease.domains.is_empty() {
+                return true;
+            }
+            lease.domains.retain(|domain| keep(domain));
+            if lease.domains.is_empty() {
+                dropped.push(*address);
+                return false;
+            }
+            true
+        });
+        dropped
+    }
+
     /// Insert a lease without treating it as newly observed (snapshot restore).
     pub(super) fn seed(&mut self, address: IpAddr, expires_at: Option<u64>, domains: Vec<String>) {
         // A snapshot written by an older build can still hold sinkhole or
@@ -309,6 +333,85 @@ mod tests {
         table.seed_persistent(addr("203.0.113.1"));
         assert!(table.expire(u64::MAX / 2).is_empty());
         assert_eq!(table.desired().len(), 1);
+    }
+
+    #[test]
+    fn prune_drops_domains_missing_from_the_set() {
+        let mut table = LeaseTable::new();
+        table.apply(
+            &observation("a.example", &[("203.0.113.1", 120)]),
+            answer(),
+            1000,
+        );
+
+        let dropped = table.prune_domains(|domain| domain == "b.example");
+
+        assert_eq!(dropped, vec![addr("203.0.113.1")]);
+        assert!(table.desired().is_empty());
+    }
+
+    #[test]
+    fn prune_keeps_leases_whose_domain_stays_in_the_set() {
+        let mut table = LeaseTable::new();
+        table.apply(
+            &observation("a.example", &[("203.0.113.1", 120)]),
+            answer(),
+            1000,
+        );
+
+        let dropped = table.prune_domains(|domain| domain == "a.example");
+
+        assert!(dropped.is_empty());
+        assert_eq!(table.desired(), BTreeSet::from([addr("203.0.113.1")]));
+    }
+
+    #[test]
+    fn shared_address_survives_while_one_domain_remains() {
+        let mut table = LeaseTable::new();
+        table.apply(
+            &observation("a.example", &[("203.0.113.1", 120)]),
+            answer(),
+            1000,
+        );
+        table.apply(
+            &observation("b.example", &[("203.0.113.1", 120)]),
+            answer(),
+            1000,
+        );
+
+        let dropped = table.prune_domains(|domain| domain == "b.example");
+
+        assert!(dropped.is_empty());
+        assert_eq!(table.desired(), BTreeSet::from([addr("203.0.113.1")]));
+        // Only the removed domain leaves the reporting set.
+        let snapshot = table.snapshot();
+        assert_eq!(snapshot[0].2, vec!["b.example".to_string()]);
+    }
+
+    #[test]
+    fn persistent_route_survives_domain_prune() {
+        let mut table = LeaseTable::new();
+        table.seed_persistent(addr("203.0.113.1"));
+
+        let dropped = table.prune_domains(|_| false);
+
+        assert!(dropped.is_empty());
+        assert_eq!(table.desired(), BTreeSet::from([addr("203.0.113.1")]));
+    }
+
+    #[test]
+    fn prune_drops_domains_restored_from_snapshot() {
+        let mut table = LeaseTable::new();
+        table.seed(
+            addr("203.0.113.1"),
+            Some(9_999_999_999),
+            vec!["gone.example".into()],
+        );
+
+        let dropped = table.prune_domains(|_| false);
+
+        assert_eq!(dropped, vec![addr("203.0.113.1")]);
+        assert!(table.desired().is_empty());
     }
 
     #[test]

@@ -98,6 +98,7 @@ const EXPECTED_ADVANCED_FIELDS: Record<string, string[]> = {
     "ttl",
     "snapshot",
     "reconcile_interval",
+    "domain_prune_interval",
     "cleanup_on_shutdown",
     "identifier",
     "identifiers",

@@ -2250,6 +2250,14 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
         description: "可选；留空则不下发团体字。",
       },
       {
+        key: "domain_set",
+        label: "关联域名集",
+        type: "text",
+        example: "ai_domains",
+        description:
+          "可选；引用支持域名匹配的 provider。设置后仅当上报地址的域名仍在集合中时才保留路由，移出集合的域名在下一次巡检时撤销。",
+      },
+      {
         key: "nexthop4",
         label: "IPv4 下一跳",
         type: "text",
@@ -2354,6 +2362,15 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
         default: "5m",
         advanced: true,
         description: "与 GoBGP 实际 RIB 比对并修复缺失/孤儿路由；最小 5s。",
+      },
+      {
+        key: "domain_prune_interval",
+        label: "域名集巡检周期",
+        type: "text",
+        default: "30s",
+        advanced: true,
+        description:
+          "与关联域名集比对并撤销已移出域名的周期；域名集变更会立即触发一次巡检。最小 1s。",
       },
       {
         key: "cleanup_on_shutdown",

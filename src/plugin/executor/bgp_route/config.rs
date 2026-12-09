@@ -24,6 +24,7 @@ const DEFAULT_MIN_TTL: u32 = 60;
 const DEFAULT_MAX_TTL: u32 = 3600;
 const DEFAULT_QUEUE_CAPACITY: usize = 16_384;
 const DEFAULT_RECONCILE_SECS: u64 = 300;
+const DEFAULT_DOMAIN_PRUNE_SECS: u64 = 30;
 const DEFAULT_WAIT_TIMEOUT_MS: u64 = 8_000;
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -31,6 +32,8 @@ const DEFAULT_WAIT_TIMEOUT_MS: u64 = 8_000;
 struct Args {
     address: String,
     community: Option<String>,
+    /// Optional provider whose domain-set membership gates lease retention.
+    domain_set: Option<String>,
     nexthop4: Option<String>,
     nexthop6: Option<String>,
     connect_timeout: Option<u64>,
@@ -38,6 +41,7 @@ struct Args {
     ttl: TtlArgs,
     snapshot: Option<String>,
     reconcile_interval: Option<String>,
+    domain_prune_interval: Option<String>,
     cleanup_on_shutdown: Option<bool>,
     #[serde(rename = "async")]
     async_mode: Option<bool>,
@@ -100,6 +104,8 @@ impl TtlPolicy {
 pub(super) struct BgpRouteConfig {
     pub(super) address: String,
     pub(super) community: Option<u32>,
+    /// Provider whose domain membership gates lease retention, when set.
+    pub(super) domain_set: Option<String>,
     pub(super) nexthop4: Option<String>,
     pub(super) nexthop6: Option<String>,
     pub(super) connect_timeout: Duration,
@@ -107,6 +113,8 @@ pub(super) struct BgpRouteConfig {
     pub(super) ttl: TtlPolicy,
     pub(super) snapshot: Option<String>,
     pub(super) reconcile_interval: Duration,
+    /// How often retained leases are re-checked against `domain_set`.
+    pub(super) domain_prune_interval: Duration,
     pub(super) cleanup_on_shutdown: bool,
     pub(super) async_mode: bool,
     pub(super) wait_timeout: Duration,
@@ -223,6 +231,8 @@ pub(super) fn parse(plugin_config: &PluginConfig) -> Result<BgpRouteConfig> {
         None => None,
     };
 
+    let domain_set = non_empty(raw.domain_set);
+
     let nexthop4 = parse_next_hop(raw.nexthop4, "nexthop4", true)?;
     let nexthop6 = parse_next_hop(raw.nexthop6, "nexthop6", false)?;
     if nexthop4.is_none() && nexthop6.is_none() {
@@ -246,6 +256,11 @@ pub(super) fn parse(plugin_config: &PluginConfig) -> Result<BgpRouteConfig> {
     let reconcile_interval = Duration::from_secs(match non_empty(raw.reconcile_interval) {
         Some(raw) => parse_duration_secs(&raw, "reconcile_interval")?,
         None => DEFAULT_RECONCILE_SECS,
+    });
+
+    let domain_prune_interval = Duration::from_secs(match non_empty(raw.domain_prune_interval) {
+        Some(raw) => parse_duration_secs(&raw, "domain_prune_interval")?,
+        None => DEFAULT_DOMAIN_PRUNE_SECS,
     });
 
     let wait_timeout = Duration::from_millis(match non_empty(raw.wait_timeout) {
@@ -274,6 +289,7 @@ pub(super) fn parse(plugin_config: &PluginConfig) -> Result<BgpRouteConfig> {
     Ok(BgpRouteConfig {
         address,
         community,
+        domain_set,
         nexthop4,
         nexthop6,
         connect_timeout: Duration::from_secs(
@@ -289,6 +305,7 @@ pub(super) fn parse(plugin_config: &PluginConfig) -> Result<BgpRouteConfig> {
         ttl,
         snapshot: non_empty(raw.snapshot),
         reconcile_interval,
+        domain_prune_interval,
         cleanup_on_shutdown: raw.cleanup_on_shutdown.unwrap_or(true),
         async_mode: raw.async_mode.unwrap_or(true),
         wait_timeout,
@@ -297,6 +314,18 @@ pub(super) fn parse(plugin_config: &PluginConfig) -> Result<BgpRouteConfig> {
         recognized,
         persistent,
     })
+}
+
+/// Provider tag whose domain membership gates lease retention, if configured.
+///
+/// Read straight from the raw args so dependency analysis still sees the
+/// reference when unrelated fields are invalid.
+pub(super) fn domain_set_tag(plugin_config: &PluginConfig) -> Option<String> {
+    plugin_config
+        .args
+        .clone()
+        .and_then(|args| serde_yaml_ng::from_value::<Args>(args).ok())
+        .and_then(|args| non_empty(args.domain_set))
 }
 
 #[cfg(test)]
@@ -405,5 +434,53 @@ mod tests {
         assert_eq!(parse_duration_secs("1h", "x").unwrap(), 3600);
         assert_eq!(parse_duration_secs("300", "x").unwrap(), 300);
         assert!(parse_duration_secs("5d", "x").is_err());
+    }
+
+    #[test]
+    fn domain_set_is_optional_and_trimmed() {
+        let config = parse_yaml("address: a:1\nnexthop4: 192.0.2.254\n").expect("valid");
+        assert!(config.domain_set.is_none());
+
+        let config =
+            parse_yaml("address: a:1\nnexthop4: 192.0.2.254\ndomain_set: '  corp_domains  '\n")
+                .expect("valid");
+        assert_eq!(config.domain_set.as_deref(), Some("corp_domains"));
+
+        let config =
+            parse_yaml("address: a:1\nnexthop4: 192.0.2.254\ndomain_set: '   '\n").expect("valid");
+        assert!(config.domain_set.is_none());
+    }
+
+    #[test]
+    fn domain_prune_interval_accepts_units() {
+        let config =
+            parse_yaml("address: a:1\nnexthop4: 192.0.2.254\ndomain_prune_interval: 10s\n")
+                .expect("valid");
+        assert_eq!(config.domain_prune_interval, Duration::from_secs(10));
+
+        let config = parse_yaml("address: a:1\nnexthop4: 192.0.2.254\ndomain_prune_interval: 2m\n")
+            .expect("valid");
+        assert_eq!(config.domain_prune_interval, Duration::from_secs(120));
+
+        let config = parse_yaml("address: a:1\nnexthop4: 192.0.2.254\n").expect("valid");
+        assert_eq!(
+            config.domain_prune_interval,
+            Duration::from_secs(DEFAULT_DOMAIN_PRUNE_SECS)
+        );
+    }
+
+    #[test]
+    fn dependency_tag_reads_domain_set() {
+        let plugin = PluginConfig {
+            tag: "bgp_test".to_string(),
+            plugin_type: "bgp_route".to_string(),
+            args: Some(
+                serde_yaml_ng::from_str::<serde_yaml_ng::Value>(
+                    "address: a:1\nnexthop4: 192.0.2.254\ndomain_set: corp_domains\n",
+                )
+                .expect("yaml"),
+            ),
+        };
+        assert_eq!(domain_set_tag(&plugin).as_deref(), Some("corp_domains"));
     }
 }

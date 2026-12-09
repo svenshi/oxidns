@@ -20,6 +20,7 @@ use std::any::Any;
 use std::net::IpAddr;
 
 use async_trait::async_trait;
+use tokio::sync::watch;
 
 use crate::infra::error::Result as DnsResult;
 use crate::plugin::Plugin;
@@ -65,6 +66,16 @@ pub trait Provider: Plugin {
     /// Fast-path IP membership check for hot matcher paths.
     fn contains_ip(&self, _ip: IpAddr) -> bool {
         false
+    }
+
+    /// Optional content-change subscription.
+    ///
+    /// The returned receiver's value advances on every successful membership
+    /// change. Consumers that must react immediately can await `changed()`
+    /// instead of polling. The default returns `None`, meaning the provider has
+    /// no change notifications and consumers should poll instead.
+    fn change_receiver(&self) -> Option<watch::Receiver<u64>> {
+        None
     }
 
     /// Reload the provider's internal data using the same startup config.

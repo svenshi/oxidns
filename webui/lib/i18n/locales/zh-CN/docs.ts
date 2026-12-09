@@ -464,6 +464,8 @@ export const zhCNDocs = {
       "- 类型：`string`；必填：是；默认值：无\n- 作用：指定 GoBGP gRPC 服务地址，通常写为 `host:port`。\n- 前提：对应 gobgpd 需以 `--api-hosts` 开放 gRPC。",
     community:
       "- 类型：`string`；必填：否；默认值：无\n- 作用：为注入的路由附加 BGP 团体字，格式为 `ASN:value`。\n- 行为：省略时不携带团体字。",
+    domain_set:
+      "- 类型：`string`；必填：否；默认值：无\n- 作用：引用一个支持域名匹配的 provider（如 `domain_set`、`dynamic_domain_set`、`geosite`），把租约保留与该域名集的成员关系绑定。\n- 行为：后台巡检发现上报过地址的域名已不在集合中时，立即撤销仅由该域名支撑的路由；同一地址仍有集合内域名上报时继续保留。\n- 兼容：未配置时不启用该语义，路由仍只按 TTL 到期。",
     nexthop4:
       "- 类型：`string`；必填：否；默认值：无\n- 作用：指定 IPv4 主机路由的下一跳。\n- 约束：要注入 IPv4 地址时必填；GoBGP 不接受缺少下一跳的非撤销路径。",
     nexthop6:
@@ -472,14 +474,13 @@ export const zhCNDocs = {
       "- 类型：`integer`；必填：否；默认值：`5`\n- 单位：秒\n- 作用：限制建立 GoBGP gRPC 连接的等待时间。",
     request_timeout:
       "- 类型：`integer`；必填：否；默认值：`10`\n- 单位：秒\n- 作用：限制单次 gRPC 调用（AddPath / DeletePath / ListPath）的等待时间。",
-    "async":
+    async:
       "- 类型：`bool`；必填：否；默认值：`true`\n- 作用：`true` 时观测入队后立即返回，不阻塞 DNS 主路径；`false` 时等待 manager 完成一次处理。",
     wait_timeout:
       "- 类型：`duration`；必填：否；默认值：`8s`\n- 作用：仅 `async: false` 时生效，限制等待处理完成的时间；超时后观测仍会在后台继续执行。\n- 支持：`30s` / `10m` / `1h` 或纯数字（秒）。",
     queue_capacity:
       "- 类型：`integer`；必填：否；默认值：`16384`\n- 作用：观测队列容量；队列满时丢弃新观测并记录日志。",
-    ttl:
-      "- 类型：`object`；必填：否；默认值：由各子项决定\n- 作用：控制注入路由的生存周期。BGP 路径本身不会过期，到期撤销完全由此处配置驱动。",
+    ttl: "- 类型：`object`；必填：否；默认值：由各子项决定\n- 作用：控制注入路由的生存周期。BGP 路径本身不会过期，到期撤销完全由此处配置驱动。",
     "ttl.default":
       "- 类型：`integer`；必填：否；默认值：`300`\n- 单位：秒\n- 作用：应答中缺少 TTL 时使用的租约长度。",
     "ttl.min":
@@ -494,6 +495,8 @@ export const zhCNDocs = {
       "- 类型：`string`；必填：否；默认值：无\n- 作用：租约表快照文件。进程重启后先按快照重新下发，再恢复正常学习，避免重启窗口内路由缺失。\n- 行为：写入采用先写临时文件再重命名，崩溃不会截断已有快照。",
     reconcile_interval:
       "- 类型：`duration`；必填：否；默认值：`5m`\n- 作用：与 GoBGP 实际 RIB 对账的周期。\n- 行为：按归属标识认领本实例的路径，补推缺失项并撤销孤儿项；GoBGP 重启后依靠它自愈。\n- 约束：最小 5s。",
+    domain_prune_interval:
+      "- 类型：`duration`；必填：否；默认值：`30s`\n- 作用：周期性把租约中的域名与 `domain_set` 比对，撤销已不在集合中的路由。\n- 行为：域名集发生增删时也会立即触发一次巡检，无需等待该周期。\n- 约束：最小 1s。",
     cleanup_on_shutdown:
       "- 类型：`bool`；必填：否；默认值：`true`\n- 作用：退出时撤销本实例下发的全部路由。\n- 建议：希望路由跨重启保持、避免抖动时设为 `false`，改由快照与对账恢复。",
     identifier:

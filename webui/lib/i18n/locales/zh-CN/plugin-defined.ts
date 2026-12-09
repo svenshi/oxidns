@@ -1760,6 +1760,12 @@ export const zhCNPluginDefined = {
           description: "可选；留空则不下发团体字。",
           example: "65001:100",
         },
+        domain_set: {
+          label: "关联域名集",
+          description:
+            "可选；引用支持域名匹配的 provider。设置后仅当上报地址的域名仍在集合中时才保留路由，移出集合的域名在下一次巡检时撤销。",
+          example: "ai_domains",
+        },
         nexthop4: {
           label: "IPv4 下一跳",
           description: "要注入 IPv4 地址时必填；GoBGP 不接受缺少下一跳的路径。",
@@ -1818,6 +1824,11 @@ export const zhCNPluginDefined = {
         reconcile_interval: {
           label: "对账周期",
           description: "与 GoBGP 实际 RIB 比对并修复缺失/孤儿路由；最小 5s。",
+        },
+        domain_prune_interval: {
+          label: "域名集巡检周期",
+          description:
+            "已移出域名的撤销周期；域名集变更会立即触发一次巡检。最小 1s。",
         },
         cleanup_on_shutdown: {
           label: "关闭时清理",

@@ -1934,6 +1934,12 @@ export const enUSPluginDefined = {
           description: "Optional; leave empty to send no community.",
           example: "65001:100",
         },
+        domain_set: {
+          label: "Associated domain set",
+          description:
+            "Optional provider that supports domain matching; when set, routes are retained only while a reporting domain remains a member, and domains removed from the set are withdrawn at the next sweep.",
+          example: "ai_domains",
+        },
         nexthop4: {
           label: "IPv4 next hop",
           description:
@@ -1958,7 +1964,8 @@ export const enUSPluginDefined = {
         },
         wait_timeout: {
           label: "Synchronous wait timeout",
-          description: "Applies only when async=false; supports 30s / 10m / 1h.",
+          description:
+            "Applies only when async=false; supports 30s / 10m / 1h.",
         },
         queue_capacity: {
           label: "Queue capacity",
@@ -1997,9 +2004,15 @@ export const enUSPluginDefined = {
           description:
             "Periodically compares against the live GoBGP RIB and repairs missing or orphan routes; minimum 5s.",
         },
+        domain_prune_interval: {
+          label: "Domain set sweep interval",
+          description:
+            "How often routes for domains removed from the set are withdrawn; a set change triggers an immediate sweep. Minimum 1s.",
+        },
         cleanup_on_shutdown: {
           label: "Clean up on shutdown",
-          description: "Withdraws every route announced by this instance on exit.",
+          description:
+            "Withdraws every route announced by this instance on exit.",
         },
         identifier: {
           label: "Ownership identifier",
