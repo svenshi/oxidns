@@ -1920,6 +1920,126 @@ export const enUSPluginDefined = {
         },
       },
     },
+    bgp_route: {
+      name: "BGP Route",
+      description:
+        "Inject answered addresses into GoBGP as host routes; domain selection stays in the sequence matchers",
+      fields: {
+        address: {
+          label: "GoBGP gRPC address",
+          example: "127.0.0.1:50051",
+        },
+        community: {
+          label: "Community",
+          description: "Optional; leave empty to send no community.",
+          example: "65001:100",
+        },
+        domain_set: {
+          label: "Associated domain set",
+          description:
+            "Optional provider that supports domain matching; when set, routes are retained only while a reporting domain remains a member, and domains removed from the set are withdrawn at the next sweep.",
+          example: "ai_domains",
+        },
+        nexthop4: {
+          label: "IPv4 next hop",
+          description:
+            "Required when injecting IPv4 addresses; GoBGP rejects a path without a next hop.",
+          example: "10.0.0.254",
+        },
+        nexthop6: {
+          label: "IPv6 next hop",
+          description: "Required when injecting IPv6 addresses.",
+          example: "2001:db8::1",
+        },
+        connect_timeout: {
+          label: "Connect timeout",
+          description: "Unit: seconds.",
+        },
+        request_timeout: {
+          label: "Request timeout",
+          description: "Unit: seconds.",
+        },
+        async: {
+          label: "Async submission",
+        },
+        wait_timeout: {
+          label: "Synchronous wait timeout",
+          description:
+            "Applies only when async=false; supports 30s / 10m / 1h.",
+        },
+        queue_capacity: {
+          label: "Queue capacity",
+        },
+        ttl: {
+          label: "Lease TTL",
+          description:
+            "How long a route is kept after its last resolution; removing it on expiry withdraws the BGP announcement.",
+        },
+        "ttl.default": {
+          label: "Default TTL (seconds)",
+          description: "Used when the answer carries no TTL.",
+        },
+        "ttl.min": {
+          label: "Minimum TTL (seconds)",
+        },
+        "ttl.max": {
+          label: "Maximum TTL (seconds)",
+        },
+        "ttl.fixed": {
+          label: "Fixed TTL (seconds)",
+          description:
+            "When greater than 0, ignores the answer TTL; set it to keep alive for 'last request + N seconds'.",
+        },
+        "ttl.persist": {
+          label: "Never expires",
+        },
+        snapshot: {
+          label: "Snapshot file",
+          description:
+            "Restores leases after a restart to avoid missing routes during the gap.",
+          example: "snapshot/bgp-ai.txt",
+        },
+        reconcile_interval: {
+          label: "Reconcile interval",
+          description:
+            "Periodically compares against the live GoBGP RIB and repairs missing or orphan routes; minimum 5s.",
+        },
+        domain_prune_interval: {
+          label: "Domain set sweep interval",
+          description:
+            "How often routes for domains removed from the set are withdrawn; a set change triggers an immediate sweep. Minimum 1s.",
+        },
+        cleanup_on_shutdown: {
+          label: "Clean up on shutdown",
+          description:
+            "Withdraws every route announced by this instance on exit.",
+        },
+        identifier: {
+          label: "Ownership identifier",
+          description:
+            "Derived from the plugin tag by default; multiple instances on the same table must differ.",
+        },
+        identifiers: {
+          label: "Ownership group",
+          description:
+            "Identifiers of instances that share this BGP table; listed instances are treated as one group, their paths are neither re-announced nor withdrawn. When empty, only this instance's identifier is recognized.",
+        },
+        persistent: {
+          label: "Persistent routes",
+          description:
+            "Do not age out with the lease; stay as long as the process runs.",
+        },
+        "persistent.ips": {
+          label: "IP address",
+          description: "One address per line.",
+          example: "198.51.100.10",
+        },
+        "persistent.ips[]": {
+          label: "Enter value",
+          example: "198.51.100.10",
+        },
+      },
+    },
     ros_address_list: {
       name: "RouterOS Address List",
       description:

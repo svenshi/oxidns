@@ -445,3 +445,40 @@ fn contains_question_uses_name_matching() {
         request,
     );
 }
+
+#[tokio::test]
+async fn change_signal_advances_on_append_and_remove() {
+    AppClock::start();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("learned.txt");
+    let backend = Arc::new(DynamicDomainSetBackend::new(
+        "learned".to_string(),
+        test_config(path.clone()),
+    ));
+    backend.start().await.expect("backend should start");
+
+    let mut change = backend.change_receiver();
+    assert!(!change.has_changed().expect("signal is open"));
+
+    backend
+        .append_rules_sync(
+            vec!["one.example".to_string()],
+            DynamicDomainRuleKind::Domain,
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("append should succeed");
+    assert!(change.has_changed().expect("signal is open"));
+
+    change.borrow_and_update();
+    backend
+        .remove_rules_sync(
+            vec!["one.example".to_string()],
+            DynamicDomainRuleKind::Domain,
+        )
+        .await
+        .expect("remove should succeed");
+    assert!(change.has_changed().expect("signal is open"));
+
+    backend.shutdown().await.expect("shutdown");
+}

@@ -89,6 +89,21 @@ const EXPECTED_ADVANCED_FIELDS: Record<string, string[]> = {
     "set_name6",
     "mask6",
   ],
+  "executor/bgp_route": [
+    "connect_timeout",
+    "request_timeout",
+    "async",
+    "wait_timeout",
+    "queue_capacity",
+    "ttl",
+    "snapshot",
+    "reconcile_interval",
+    "domain_prune_interval",
+    "cleanup_on_shutdown",
+    "identifier",
+    "identifiers",
+    "persistent",
+  ],
   "executor/ros_route": [
     "tls",
     "connect_timeout",
@@ -190,7 +205,7 @@ function collectRequiredAdvancedPaths(
 
 describe("plugin advanced field classification", () => {
   it("covers the complete plugin registry with the reviewed field paths", () => {
-    expect(pluginKindDefinitions).toHaveLength(68);
+    expect(pluginKindDefinitions).toHaveLength(69);
 
     const actual = Object.fromEntries(
       pluginKindDefinitions

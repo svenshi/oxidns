@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
@@ -91,6 +91,9 @@ pub(super) struct DynamicDomainSetBackend {
     state: Mutex<RuleState>,
     /// Lock-free read side for matcher hot paths.
     snapshot: ArcSwap<DynamicDomainSetSnapshot>,
+    /// Advances after every membership change so consumers can react without
+    /// waiting for a periodic poll.
+    change: watch::Sender<u64>,
     /// Sender becomes available after `init`; stored so API/executor calls can
     /// enqueue work without owning the worker directly.
     tx: Mutex<Option<mpsc::Sender<WorkerCommand>>>,
@@ -100,11 +103,13 @@ pub(super) struct DynamicDomainSetBackend {
 
 impl DynamicDomainSetBackend {
     pub(super) fn new(tag: String, config: DynamicDomainSetConfig) -> Self {
+        let (change, _change_rx) = watch::channel(0u64);
         Self {
             tag,
             config: Arc::new(config),
             state: Mutex::new(RuleState::default()),
             snapshot: ArcSwap::from_pointee(DynamicDomainSetSnapshot::default()),
+            change,
             tx: Mutex::new(None),
             worker_handle: Mutex::new(None),
         }
@@ -183,6 +188,15 @@ impl DynamicDomainSetBackend {
             }
         }
         Ok(())
+    }
+
+    fn notify_change(&self) {
+        self.change
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
+    }
+
+    pub(super) fn change_receiver(&self) -> watch::Receiver<u64> {
+        self.change.subscribe()
     }
 
     #[inline]
@@ -444,6 +458,7 @@ impl DynamicDomainSetBackend {
             state.rules = rules;
         }
         self.snapshot.store(Arc::new(snapshot));
+        self.notify_change();
         Ok(DynamicDomainMutation {
             added: 0,
             removed: 0,
@@ -531,6 +546,7 @@ impl DynamicDomainSetBackend {
         match result {
             Ok((total, snapshot)) => {
                 self.snapshot.store(Arc::new(snapshot));
+                self.notify_change();
                 info!(
                     plugin = %self.tag,
                     added = appended_rules.len(),
@@ -611,6 +627,7 @@ impl DynamicDomainSetBackend {
             state.rules = committed_rules;
         }
         self.snapshot.store(Arc::new(snapshot));
+        self.notify_change();
         Ok(DynamicDomainMutation {
             added: 0,
             removed,
@@ -641,6 +658,7 @@ impl DynamicDomainSetBackend {
             state.known.clear();
         }
         self.snapshot.store(Arc::new(snapshot));
+        self.notify_change();
         Ok(DynamicDomainMutation {
             added: 0,
             removed,

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use serde::Deserialize;
+use tokio::sync::watch;
 use tracing::{debug, info};
 
 use crate::config::types::PluginConfig;
@@ -59,6 +60,8 @@ pub struct DomainSet {
     args: Arc<DomainSetArgs>,
     referenced_sets: Vec<Arc<dyn Provider>>,
     snapshot: ArcSwap<DomainSetSnapshot>,
+    /// Advances after every reload so consumers can react without polling.
+    change: watch::Sender<u64>,
 }
 
 impl DomainSet {
@@ -170,7 +173,13 @@ impl Provider for DomainSet {
         })
         .await?;
         self.snapshot.store(Arc::new(snapshot));
+        self.change
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
         Ok(())
+    }
+
+    fn change_receiver(&self) -> Option<watch::Receiver<u64>> {
+        Some(self.change.subscribe())
     }
 
     fn supports_domain_matching(&self) -> bool {
@@ -223,6 +232,7 @@ impl PluginFactory for DomainSetFactory {
             args: Arc::new(args),
             referenced_sets: Vec::new(),
             snapshot: ArcSwap::from_pointee(DomainSetSnapshot::default()),
+            change: watch::channel(0).0,
         })))
     }
 }
@@ -373,6 +383,7 @@ mod tests {
             args: Arc::new(DomainSetArgs::default()),
             referenced_sets: vec![shared.clone()],
             snapshot: ArcSwap::from_pointee(DomainSetSnapshot { matcher: local }),
+            change: watch::channel(0).0,
         };
         assert!(ds.contains_name(&Name::from_ascii("local.example").unwrap()));
         assert!(!ds.contains_name(&Name::from_ascii("none.example").unwrap()));

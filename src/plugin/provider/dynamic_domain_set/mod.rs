@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use tokio::sync::watch;
 use tracing::info;
 
 use self::backend::DynamicDomainSetBackend;
@@ -97,6 +98,10 @@ impl Provider for DynamicDomainSet {
     #[hotpath::measure]
     fn contains_question(&self, question: &Question) -> bool {
         self.backend.contains_question(question)
+    }
+
+    fn change_receiver(&self) -> Option<watch::Receiver<u64>> {
+        Some(self.backend.change_receiver())
     }
 
     async fn reload(&self) -> DnsResult<()> {
