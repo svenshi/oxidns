@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 use tempfile::NamedTempFile;
 
-use super::backend::WriterCommand;
+use super::backend::{CleanupPolicy, WriterCommand};
 use super::model::{
     DistributionQuery, LatencyQuery, ListQuery, PendingRecord, PluginStatsKind, PluginsStatsQuery,
     QueryRecordFilter, QueryRecordStatus, QueryRecorderConfig, TimeseriesBucket, TimeseriesQuery,
@@ -41,6 +41,7 @@ fn recorder_config(path: &str) -> serde_yaml_ng::Value {
         flush_interval_ms: Some(10),
         memory_tail: Some(16),
         retention_days: Some(7),
+        retention_size: None,
         cleanup_interval_hours: Some(1),
         reader_concurrency: Some(2),
     })
@@ -55,6 +56,7 @@ fn recorder_space_config(path: &str) -> serde_yaml_ng::Value {
         flush_interval_ms: Some(10),
         memory_tail: Some(16),
         retention_days: Some(7),
+        retention_size: None,
         cleanup_interval_hours: Some(1),
         reader_concurrency: Some(2),
     })
@@ -199,8 +201,17 @@ fn test_open_reader_database_uses_low_memory_read_pragmas() {
     }
 
     let conn = open_reader_database(temp.path()).unwrap();
+    // WAL mode is read from the database header; reader connections need not
+    // re-issue `PRAGMA journal_mode=WAL` on every request.
+    let journal_mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode, "wal");
     let query_only: i64 = conn
         .query_row("PRAGMA query_only", [], |row| row.get(0))
+        .unwrap();
+    let foreign_keys: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
         .unwrap();
     let cache_size: i64 = conn
         .query_row("PRAGMA cache_size", [], |row| row.get(0))
@@ -213,6 +224,8 @@ fn test_open_reader_database_uses_low_memory_read_pragmas() {
         .unwrap();
 
     assert_eq!(query_only, 1);
+    // Defense-in-depth: useless for pure SELECT, cheap for pooled writers.
+    assert_eq!(foreign_keys, 1);
     assert_eq!(cache_size, -4096);
     assert_eq!(mmap_size, 0);
     assert_eq!(temp_store, 1);
@@ -322,6 +335,7 @@ async fn test_query_recorder_execute_enqueues_record() {
             flush_interval_ms: Some(10),
             memory_tail: Some(8),
             retention_days: Some(7),
+            retention_size: None,
             cleanup_interval_hours: Some(1),
             reader_concurrency: Some(2),
         })
@@ -375,6 +389,7 @@ async fn test_query_recorder_list_cursor_only_when_more_records_exist() {
             flush_interval_ms: Some(10),
             memory_tail: Some(8),
             retention_days: Some(7),
+            retention_size: None,
             cleanup_interval_hours: Some(1),
             reader_concurrency: Some(2),
         })
@@ -525,10 +540,15 @@ async fn test_query_recorder_periodic_cleanup_reclaims_database_and_wal_space() 
 
     seed_bulk_records(&backend, 2_000).await;
     let cleanup_backend = backend.clone();
-    let result = tokio::task::spawn_blocking(move || cleanup_backend.cleanup(i64::MAX))
-        .await
-        .unwrap()
-        .unwrap();
+    let result = tokio::task::spawn_blocking(move || {
+        cleanup_backend.cleanup(CleanupPolicy {
+            cutoff_ms: i64::MAX,
+            max_records: None,
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
 
     assert_eq!(result.deleted_records, 2_000);
     assert!(!result.space.migrated);
@@ -539,6 +559,186 @@ async fn test_query_recorder_periodic_cleanup_reclaims_database_and_wal_space() 
     assert!(result.space.reclaimable.freelist_count > 0);
     assert!(result.space.after.page_count < result.space.reclaimable.page_count);
     assert!(result.space.after.total_bytes() < result.space.before.total_bytes());
+
+    plugin.destroy().await.unwrap();
+}
+
+#[tokio::test]
+async fn test_query_recorder_retention_size_enforced_after_flush() {
+    let temp = NamedTempFile::new().unwrap();
+    let config = resolve_config(Some(
+        serde_yaml_ng::to_value(QueryRecorderConfig {
+            path: temp.path().display().to_string(),
+            queue_size: Some(64),
+            batch_size: Some(8),
+            flush_interval_ms: Some(10),
+            memory_tail: Some(64),
+            retention_days: Some(7),
+            retention_size: Some(10),
+            cleanup_interval_hours: Some(1),
+            reader_concurrency: Some(2),
+        })
+        .unwrap(),
+    ))
+    .unwrap();
+    let mut plugin = QueryRecorder::new("retention_size".to_string(), config);
+    plugin.init_for_test().await.unwrap();
+    let backend = plugin.backend.as_ref().unwrap().clone();
+
+    seed_bulk_records(&backend, 30).await;
+    // Inline enforcement trims down to retention_size right after the flush,
+    // deleting the oldest records first.
+    let conn = open_reader_database(&backend.path).unwrap();
+    let retained: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM {}", backend.tables.records),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(retained, 10);
+    let oldest_retained: i64 = conn
+        .query_row(
+            &format!("SELECT MIN(created_at_ms) FROM {}", backend.tables.records),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(oldest_retained, 20);
+    // The memory tail is independent of the disk retention thresholds.
+    assert_eq!(backend.tail.lock().unwrap().len(), 30);
+
+    plugin.destroy().await.unwrap();
+}
+
+#[tokio::test]
+async fn test_query_recorder_retention_size_keeps_pace_with_large_batch() {
+    let temp = NamedTempFile::new().unwrap();
+    let config = resolve_config(Some(
+        serde_yaml_ng::to_value(QueryRecorderConfig {
+            path: temp.path().display().to_string(),
+            queue_size: Some(4_096),
+            batch_size: Some(2_048),
+            flush_interval_ms: Some(10),
+            memory_tail: Some(16),
+            retention_days: Some(7),
+            retention_size: Some(10),
+            cleanup_interval_hours: Some(1),
+            reader_concurrency: Some(2),
+        })
+        .unwrap(),
+    ))
+    .unwrap();
+    let mut plugin = QueryRecorder::new("large_batch".to_string(), config);
+    plugin.init_for_test().await.unwrap();
+    let backend = plugin.backend.as_ref().unwrap().clone();
+
+    let persisted_count = || -> i64 {
+        let conn = open_reader_database(&backend.path).unwrap();
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM {}", backend.tables.records),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+
+    // A single full flush inserts 2048 rows; inline enforcement must run
+    // ceil(2048 / 1000) bounded delete batches, not just one.
+    seed_bulk_records(&backend, 2_048).await;
+    assert_eq!(persisted_count(), 10);
+
+    // Sustained traffic must not let the excess grow between periodic cleanups.
+    seed_bulk_records(&backend, 2_048).await;
+    assert_eq!(persisted_count(), 10);
+
+    plugin.destroy().await.unwrap();
+}
+
+#[tokio::test]
+async fn test_query_recorder_tail_detail_fallback_after_retention_eviction() {
+    let temp = NamedTempFile::new().unwrap();
+    let config = resolve_config(Some(
+        serde_yaml_ng::to_value(QueryRecorderConfig {
+            path: temp.path().display().to_string(),
+            queue_size: Some(64),
+            batch_size: Some(1),
+            flush_interval_ms: Some(10),
+            memory_tail: Some(16),
+            retention_days: Some(7),
+            retention_size: Some(1),
+            cleanup_interval_hours: Some(1),
+            reader_concurrency: Some(2),
+        })
+        .unwrap(),
+    ))
+    .unwrap();
+    let mut plugin = QueryRecorder::new("tail_detail".to_string(), config);
+    plugin.init_for_test().await.unwrap();
+    let backend = plugin.backend.as_ref().unwrap().clone();
+
+    // Later-started query finishes first; its created_at_ms is newer.
+    backend.enqueue(pending_record(
+        2,
+        101,
+        "later.example.com.",
+        RecordType::A,
+        Ipv4Addr::new(192, 0, 2, 1),
+        Some(Rcode::NoError),
+        None,
+        &[("matcher_later", "matched")],
+    ));
+    flush_backend(&backend).await;
+
+    // Earlier-started slow query finishes later with an older created_at_ms.
+    backend.enqueue(pending_record(
+        1,
+        102,
+        "earlier.example.com.",
+        RecordType::A,
+        Ipv4Addr::new(192, 0, 2, 2),
+        Some(Rcode::NoError),
+        None,
+        &[("matcher_earlier", "matched")],
+    ));
+    flush_backend(&backend).await;
+
+    let conn = open_reader_database(&backend.path).unwrap();
+    let persisted: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM {}", backend.tables.records),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(persisted, 1, "retention_size=1 must evict one row");
+    let evicted_in_sqlite: i64 = conn
+        .query_row(
+            &format!(
+                "SELECT COUNT(*) FROM {} WHERE id = ?1",
+                backend.tables.records
+            ),
+            [2i64],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(evicted_in_sqlite, 0);
+    assert_eq!(backend.tail.lock().unwrap().len(), 2);
+
+    // The persisted id still loads from SQLite.
+    let persisted_detail = super::store::load_record_detail(backend.clone(), 1)
+        .unwrap()
+        .expect("persisted record detail");
+    assert_eq!(persisted_detail.record.request_id, 101);
+
+    // The evicted id is absent from SQLite but still visible in the tail;
+    // detail lookup must fall back to the delivered RecordDetail payload.
+    let evicted_detail = super::store::load_record_detail(backend.clone(), 2)
+        .unwrap()
+        .expect("evicted tail record detail");
+    assert_eq!(evicted_detail.record.id, 2);
+    assert_eq!(evicted_detail.record.request_id, 102);
+    assert_eq!(evicted_detail.steps.len(), 1);
 
     plugin.destroy().await.unwrap();
 }
@@ -590,10 +790,15 @@ async fn test_query_recorder_periodic_cleanup_migrates_legacy_database() {
 
     seed_bulk_records(&backend, 1_000).await;
     let cleanup_backend = backend.clone();
-    let result = tokio::task::spawn_blocking(move || cleanup_backend.cleanup(i64::MAX))
-        .await
-        .unwrap()
-        .unwrap();
+    let result = tokio::task::spawn_blocking(move || {
+        cleanup_backend.cleanup(CleanupPolicy {
+            cutoff_ms: i64::MAX,
+            max_records: None,
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
 
     assert_eq!(result.deleted_records, 1_000);
     assert!(result.space.migrated);
@@ -751,9 +956,14 @@ async fn test_query_recorder_cleanup_failure_does_not_stop_writer() {
     let blocker = Connection::open(temp.path()).unwrap();
     blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
     let cleanup_backend = backend.clone();
-    let result = tokio::task::spawn_blocking(move || cleanup_backend.cleanup(i64::MAX))
-        .await
-        .unwrap();
+    let result = tokio::task::spawn_blocking(move || {
+        cleanup_backend.cleanup(CleanupPolicy {
+            cutoff_ms: i64::MAX,
+            max_records: None,
+        })
+    })
+    .await
+    .unwrap();
     assert!(result.is_err());
     blocker.execute_batch("ROLLBACK;").unwrap();
 
@@ -790,6 +1000,7 @@ async fn test_query_recorder_cleanup_is_not_skipped_when_record_queue_is_full() 
             flush_interval_ms: Some(10),
             memory_tail: Some(8),
             retention_days: Some(7),
+            retention_size: None,
             cleanup_interval_hours: Some(1),
             reader_concurrency: Some(2),
         })
@@ -833,7 +1044,10 @@ async fn test_query_recorder_cleanup_is_not_skipped_when_record_queue_is_full() 
         // The writer is blocked flushing the first record while the second
         // occupies the only queue slot.
         queue_full_tx.send(()).unwrap();
-        backend.cleanup(i64::MAX)
+        backend.cleanup(CleanupPolicy {
+            cutoff_ms: i64::MAX,
+            max_records: None,
+        })
     });
     tokio::time::timeout(MAINTENANCE_TIMEOUT, queue_full_rx)
         .await
@@ -1433,6 +1647,7 @@ async fn test_load_top_clients_allows_limit_above_200() {
             flush_interval_ms: Some(10),
             memory_tail: Some(16),
             retention_days: Some(7),
+            retention_size: None,
             cleanup_interval_hours: Some(1),
             reader_concurrency: Some(2),
         })
@@ -2003,8 +2218,26 @@ fn test_resolve_config_rejects_zero_limits() {
         flush_interval_ms: Some(1),
         memory_tail: Some(1),
         retention_days: Some(1),
+        retention_size: None,
         cleanup_interval_hours: Some(1),
         reader_concurrency: Some(2),
+    })
+    .unwrap();
+    assert!(resolve_config(Some(config)).is_err());
+}
+
+#[test]
+fn test_resolve_config_rejects_zero_retention_size() {
+    let config = serde_yaml_ng::to_value(QueryRecorderConfig {
+        path: "test.db".to_string(),
+        queue_size: Some(1),
+        batch_size: Some(1),
+        flush_interval_ms: Some(1),
+        memory_tail: Some(1),
+        retention_days: Some(1),
+        retention_size: Some(0),
+        cleanup_interval_hours: Some(1),
+        reader_concurrency: Some(1),
     })
     .unwrap();
     assert!(resolve_config(Some(config)).is_err());
