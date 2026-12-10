@@ -75,7 +75,7 @@ fn shared_objects_survive_batches_restart_and_reclaim_last_reference() {
     ] {
         assert_eq!(count(&conn, name), 0);
     }
-    assert_eq!(count(&conn, &t.meta), 2);
+    assert_eq!(count(&conn, &t.meta), 3);
 }
 
 #[test]
@@ -218,22 +218,32 @@ fn inline_eviction_waits_for_active_reader() {
 }
 
 #[test]
-fn has_excess_records_probe_matches_limit() {
+fn record_count_tracks_inserts_and_deletes() {
     let mut conn = Connection::open_in_memory().unwrap();
-    let t = table_names("has_excess");
+    let t = table_names("record_count");
     create_schema(&mut conn, &t).unwrap();
-    assert!(!has_excess_records(&conn, &t, 1).unwrap());
+    assert_eq!(load_record_count(&conn, &t).unwrap(), 0);
 
-    for created_at_ms in 1..=4i64 {
+    for created_at_ms in 1..=3i64 {
         let mut row = sample_record_row();
         row.created_at_ms = created_at_ms;
         write(&mut conn, &t, &[PreparedRecord::new(row, vec![]).unwrap()]);
     }
+    assert_eq!(load_record_count(&conn, &t).unwrap(), 3);
+    let stored: String = conn
+        .query_row(
+            &format!("SELECT value FROM {} WHERE key=?1", t.meta),
+            [RECORD_COUNT_KEY],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, "3");
 
-    assert!(!has_excess_records(&conn, &t, 4).unwrap());
-    assert!(!has_excess_records(&conn, &t, u64::MAX).unwrap());
-    assert!(has_excess_records(&conn, &t, 3).unwrap());
-    assert!(has_excess_records(&conn, &t, 0).unwrap());
+    assert_eq!(
+        delete_batch(&mut conn, &t, CleanupScope::Oldest(1)).unwrap(),
+        1
+    );
+    assert_eq!(load_record_count(&conn, &t).unwrap(), 2);
 }
 
 #[test]
@@ -247,16 +257,16 @@ fn count_retention_scope_deletes_oldest_records() {
         write(&mut conn, &t, &[PreparedRecord::new(row, vec![]).unwrap()]);
     }
 
-    // A cap above the row count is a no-op; no COUNT(*) is needed.
+    // No overflow is a no-op; excess comes from the maintained count.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(10)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::Oldest(0)).unwrap(),
         0
     );
     assert_eq!(count(&conn, &t.records), 4);
 
-    // Keep exactly the newest N records; never over-delete below N.
+    // Delete exactly the oldest N records; never over-delete below N.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(2)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::Oldest(2)).unwrap(),
         2
     );
     let remaining: Vec<i64> = conn
@@ -274,17 +284,10 @@ fn count_retention_scope_deletes_oldest_records() {
     assert_eq!(count(&conn, &t.traces), 1);
     assert_eq!(count(&conn, &t.question_sets), 1);
 
-    // Second pass converges to no further work.
+    // An oversized excess is clamped to one batch and removes only what is
+    // left.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(2)).unwrap(),
-        0
-    );
-    assert_eq!(count(&conn, &t.records), 2);
-
-    // Internal boundary: keep none deletes the rest and reclaims orphans.
-    // Config validation rejects retention_size = 0; production never uses it.
-    assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(0)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::Oldest(10_000)).unwrap(),
         2
     );
     assert_eq!(count(&conn, &t.records), 0);
@@ -323,7 +326,7 @@ fn count_eviction_never_reuses_record_ids() {
 
     // retention_size=1 count eviction: keep newest (id 1), evict oldest id 2.
     assert_eq!(
-        delete_batch(&mut conn, &t, CleanupScope::KeepNewest(1)).unwrap(),
+        delete_batch(&mut conn, &t, CleanupScope::Oldest(1)).unwrap(),
         1
     );
     let remaining: Vec<i64> = conn
@@ -535,7 +538,7 @@ fn schema_revision_and_v1_are_isolated() {
     conn.execute(&format!("UPDATE {} SET value='99'", t.meta), [])
         .unwrap();
     assert!(create_schema(&mut conn, &t).is_err());
-    assert_eq!(count(&conn, &t.meta), 2);
+    assert_eq!(count(&conn, &t.meta), 3);
     conn.execute(&format!("DROP TABLE {}", t.question_items), [])
         .unwrap();
     assert!(create_schema(&mut conn, &t).is_err());

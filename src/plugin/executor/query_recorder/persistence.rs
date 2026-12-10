@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::model::{PendingRecord, QuestionJson, RecordDetail, RecordRow, StepJson, TableNames};
 use super::payload::EncodedPayload;
+use super::store::adjust_record_count;
 use crate::infra::error::{DnsError, Result};
 
 #[derive(Debug)]
@@ -209,6 +210,10 @@ struct BatchCache<'a> {
 /// `max(rowid)+1`, which reuses ids once the current max row is deleted).
 const LAST_RECORD_ID_KEY: &str = "last_record_id";
 
+/// `meta` key holding the persisted record count. Kept in sync by every
+/// insert/delete so retention enforcement needs no `COUNT(*)` scan.
+pub(super) const RECORD_COUNT_KEY: &str = "record_count";
+
 struct Inserts<'a> {
     record: CachedStatement<'a>,
     trace: CachedStatement<'a>,
@@ -394,6 +399,8 @@ pub(super) fn insert_batch(
         ),
         params![LAST_RECORD_ID_KEY, last_assigned_id.to_string()],
     )?;
+    let inserted = i64::try_from(prepared.len()).unwrap_or(i64::MAX);
+    adjust_record_count(tx, tables, inserted)?;
     Ok(ids)
 }
 

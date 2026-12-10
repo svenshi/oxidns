@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 use tokio::sync::broadcast;
 use tracing::warn;
 
@@ -26,8 +26,8 @@ use super::model::{
     TimeseriesResponse, TopBucketRow, TopBucketsResponse, TopQuery,
 };
 use super::persistence::{
-    PreparedRecord, RECORD_COLUMNS, StoredRecord, assemble_records, insert_batch, load_steps,
-    prepare_pending,
+    PreparedRecord, RECORD_COLUMNS, RECORD_COUNT_KEY, StoredRecord, assemble_records, insert_batch,
+    load_steps, prepare_pending,
 };
 pub(super) use super::schema::create_schema;
 use crate::infra::error::{DnsError, Result};
@@ -135,6 +135,12 @@ pub(super) fn run_writer_thread(
     rx: Receiver<WriterCommand>,
     mut conn: Connection,
 ) -> Result<()> {
+    // Seed the maintained count once. Legacy tables without the key are
+    // repaired with a single COUNT(*) here, never again per flush.
+    {
+        let _access = context.database_coordinator.write_access()?;
+        ensure_record_count(&mut conn, &context.tables)?;
+    }
     let mut pending = Vec::with_capacity(context.batch_size);
     loop {
         match rx.recv_timeout(context.flush_interval) {
@@ -284,14 +290,90 @@ fn insert_record(
 pub(super) enum CleanupScope {
     /// Records strictly older than a millisecond cutoff (time-based retention).
     OlderThan(i64),
-    /// Every record not among the newest `max_records`, oldest-first, one
-    /// batch. The kept set is `ORDER BY created_at_ms DESC, id DESC LIMIT
-    /// max_records`; this needs no `COUNT(*)` and cannot over-delete below the
-    /// configured cap. `max_records` is rendered as a bare integer, never
-    /// bound input, and clamped to SQLite's i64 LIMIT range.
-    KeepNewest(u64),
+    /// The oldest N records regardless of age (count-based retention). The
+    /// per-batch limit is clamped to `CLEANUP_BATCH_SIZE`. N comes from the
+    /// maintained `record_count` high-water, not a `COUNT(*)` scan, so large
+    /// caps never materialize the retained ID set.
+    Oldest(usize),
     /// Every record (manual clear).
     All,
+}
+
+// Persisted record count, maintained incrementally by insert_batch and
+// delete_batch. A one-time repair via COUNT(*) covers legacy tables / missing
+// or corrupted values; afterwards retention checks are O(1) per batch.
+fn write_record_count(tx: &Transaction<'_>, tables: &TableNames, count: i64) -> Result<()> {
+    tx.execute(
+        &format!(
+            "INSERT INTO {} (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            tables.meta
+        ),
+        params![RECORD_COUNT_KEY, count.to_string()],
+    )?;
+    Ok(())
+}
+
+fn read_record_count_key(conn: &Connection, tables: &TableNames) -> Result<Option<i64>> {
+    let stored: Option<String> = conn
+        .query_row(
+            &format!("SELECT value FROM {} WHERE key=?1", tables.meta),
+            [RECORD_COUNT_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|count| *count >= 0))
+}
+
+fn count_records_in_table(conn: &Connection, tables: &TableNames) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM {}", tables.records),
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+fn load_record_count(conn: &Connection, tables: &TableNames) -> Result<i64> {
+    if let Some(count) = read_record_count_key(conn, tables)? {
+        return Ok(count);
+    }
+    count_records_in_table(conn, tables)
+}
+
+fn repair_record_count(tx: &Transaction<'_>, tables: &TableNames) -> Result<i64> {
+    let count = load_record_count(tx, tables)?;
+    write_record_count(tx, tables, count)?;
+    Ok(count)
+}
+
+pub(super) fn adjust_record_count(
+    tx: &Transaction<'_>,
+    tables: &TableNames,
+    delta: i64,
+) -> Result<()> {
+    let next = if let Some(current) = read_record_count_key(tx, tables)? {
+        current.saturating_add(delta).max(0)
+    } else {
+        // Legacy / corrupted key: inspect actual table once. The insert/delete
+        // that called us has already been applied, so current table state is
+        // authoritative and no separate "seed" read+write is needed.
+        count_records_in_table(tx, tables)?
+    };
+    write_record_count(tx, tables, next)
+}
+
+pub(super) fn ensure_record_count(conn: &mut Connection, tables: &TableNames) -> Result<i64> {
+    let tx = conn.transaction()?;
+    let count = repair_record_count(&tx, tables)?;
+    tx.commit()?;
+    Ok(count)
+}
+
+// Clamp an i64 count difference to a bounded batch size without overflow.
+fn excess_records(retained: i64, max_records: u64) -> usize {
+    let retained = u64::try_from(retained).unwrap_or(u64::MAX);
+    usize::try_from(retained.saturating_sub(max_records)).unwrap_or(usize::MAX)
 }
 
 // Record deletion and reclamation of only the affected dictionary entries
@@ -306,17 +388,7 @@ fn delete_batch(conn: &mut Connection, tables: &TableNames, scope: CleanupScope)
             CLEANUP_BATCH_SIZE,
             Some(cutoff_ms),
         ),
-        CleanupScope::KeepNewest(max_records) => {
-            let limit = max_records.min(i64::MAX as u64);
-            (
-                format!(
-                    "id NOT IN (SELECT id FROM {} ORDER BY created_at_ms DESC, id DESC LIMIT {})",
-                    tables.records, limit
-                ),
-                CLEANUP_BATCH_SIZE,
-                None,
-            )
-        }
+        CleanupScope::Oldest(count) => ("1=1".to_string(), count.min(CLEANUP_BATCH_SIZE), None),
         CleanupScope::All => ("1=1".to_string(), CLEANUP_BATCH_SIZE, None),
     };
     let sql = format!(
@@ -360,6 +432,8 @@ fn delete_batch(conn: &mut Connection, tables: &TableNames, scope: CleanupScope)
             delete.execute([id])?;
         }
     }
+    let removed = i64::try_from(selected.len()).unwrap_or(i64::MAX);
+    adjust_record_count(&tx, tables, -removed)?;
     tx.commit()?;
     Ok(selected.len())
 }
@@ -386,7 +460,11 @@ fn run_cleanup(
     }
     if let Some(max_records) = policy.max_records {
         loop {
-            let deleted = delete_batch(conn, tables, CleanupScope::KeepNewest(max_records))?;
+            let excess = excess_records(load_record_count(conn, tables)?, max_records);
+            if excess == 0 {
+                break;
+            }
+            let deleted = delete_batch(conn, tables, CleanupScope::Oldest(excess))?;
             if deleted == 0 {
                 break;
             }
@@ -403,21 +481,6 @@ fn run_cleanup(
         deleted_overflow,
         space,
     })
-}
-
-// Cheap indexed probe for "is there any row beyond the newest `max_records`?"
-// Uses `created_at_ms DESC, id DESC` with early exit instead of COUNT(*), and
-// does not take any app-level lock so within-limit flushes stay free.
-fn has_excess_records(conn: &Connection, tables: &TableNames, max_records: u64) -> Result<bool> {
-    let limit = max_records.min(i64::MAX as u64);
-    Ok(conn.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM {} ORDER BY created_at_ms DESC, id DESC LIMIT 1 OFFSET {})",
-            tables.records, limit
-        ),
-        [],
-        |row| row.get::<_, i64>(0).map(|value| value != 0),
-    )?)
 }
 
 // Writer-thread inline enforcement: keeps the persisted record count at
@@ -438,10 +501,10 @@ fn has_excess_records(conn: &Connection, tables: &TableNames, max_records: u64) 
 // later reused by another query). Per-batch scope still bounds the block to a
 // single <= CLEANUP_BATCH_SIZE transaction instead of the whole loop.
 //
-// The kept set is derived directly with `CleanupScope::KeepNewest`, so no
-// `COUNT(*)` is needed to size a batch: a cheap indexed existence probe skips
-// the lock on within-limit flushes, and each delete batch simply removes the
-// oldest rows outside the newest `retention_size`.
+// Excess is computed from the maintained `record_count` (no COUNT(*) scan and
+// no materialized retained-ID set), and each batch deletes only the oldest
+// `min(excess, CLEANUP_BATCH_SIZE)` rows. Large caps therefore cost O(batch),
+// not O(retention_size), per flush.
 fn enforce_size_limit(
     conn: &mut Connection,
     tables: &TableNames,
@@ -457,8 +520,9 @@ fn enforce_size_limit(
     }
     let max_batches = wrote_records.div_ceil(CLEANUP_BATCH_SIZE);
     let result: Result<usize> = (|| {
-        // Indexed probe, no COUNT(*) and no lock for within-limit flushes.
-        if !has_excess_records(conn, tables, max_records)? {
+        // Maintained count: O(1) excess, no lock for within-limit flushes.
+        let excess = excess_records(load_record_count(conn, tables)?, max_records);
+        if excess == 0 {
             return Ok(0usize);
         }
         let mut deleted_total = 0usize;
@@ -466,7 +530,11 @@ fn enforce_size_limit(
             // Exclude readers for exactly one deletion transaction, then drop
             // the guard so other recorders/readers interleave between batches.
             let _access = database_coordinator.write_access()?;
-            let deleted = delete_batch(conn, tables, CleanupScope::KeepNewest(max_records))?;
+            let excess = excess_records(load_record_count(conn, tables)?, max_records);
+            if excess == 0 {
+                break;
+            }
+            let deleted = delete_batch(conn, tables, CleanupScope::Oldest(excess))?;
             if deleted == 0 {
                 break;
             }
