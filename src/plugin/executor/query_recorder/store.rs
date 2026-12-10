@@ -430,10 +430,13 @@ fn has_excess_records(conn: &Connection, tables: &TableNames, max_records: u64) 
 // effective when batch_size exceeds CLEANUP_BATCH_SIZE instead of letting the
 // excess grow until the periodic cleanup runs.
 //
-// Each batch takes `read_access` + `writer` (not the exclusive `write_access`)
-// and releases them before the next batch. Inline enforcement never VACUums,
-// so WAL readers can keep reading committed snapshots; other recorders sharing
-// the file only wait for one batch at a time instead of the whole loop.
+// Each deletion batch takes the exclusive `write_access` and releases it
+// before the next batch. This is required for correctness: reader operations
+// span several SELECTs (records, then shared questions/traces) without their
+// own transaction, so dictionary reclamation must exclude readers for the
+// whole batch or a reader can observe a record whose shared rows are gone (or
+// later reused by another query). Per-batch scope still bounds the block to a
+// single <= CLEANUP_BATCH_SIZE transaction instead of the whole loop.
 //
 // The kept set is derived directly with `CleanupScope::KeepNewest`, so no
 // `COUNT(*)` is needed to size a batch: a cheap indexed existence probe skips
@@ -460,10 +463,9 @@ fn enforce_size_limit(
         }
         let mut deleted_total = 0usize;
         for _ in 0..max_batches {
-            // Same lock order as flush_prepared. Dropped at the end of every
-            // iteration so API readers and other writers can interleave.
-            let _access = database_coordinator.read_access()?;
-            let _writer = database_coordinator.writer()?;
+            // Exclude readers for exactly one deletion transaction, then drop
+            // the guard so other recorders/readers interleave between batches.
+            let _access = database_coordinator.write_access()?;
             let deleted = delete_batch(conn, tables, CleanupScope::KeepNewest(max_records))?;
             if deleted == 0 {
                 break;

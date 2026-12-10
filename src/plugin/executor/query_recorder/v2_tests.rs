@@ -177,6 +177,47 @@ fn failed_insert_and_failed_reclamation_roll_back_whole_batch() {
 }
 
 #[test]
+fn inline_eviction_waits_for_active_reader() {
+    // Reader operations span several SELECTs without their own transaction.
+    // Dictionary reclamation must therefore exclude readers for the whole
+    // deletion batch, otherwise a reader can see a record whose shared
+    // questions/trace have just been removed or reused.
+    let mut conn = Connection::open_in_memory().unwrap();
+    let t = table_names("inline_reader");
+    create_schema(&mut conn, &t).unwrap();
+    for created_at_ms in 1..=2i64 {
+        let mut row = sample_record_row();
+        row.created_at_ms = created_at_ms;
+        write(&mut conn, &t, &[PreparedRecord::new(row, vec![]).unwrap()]);
+    }
+
+    let coordinator = Arc::new(DatabaseCoordinator::default());
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let thread_tables = t.clone();
+    let thread_coordinator = coordinator.clone();
+    let handle = std::thread::spawn(move || {
+        enforce_size_limit(&mut conn, &thread_tables, &thread_coordinator, Some(1), 1);
+        done_tx.send(()).unwrap();
+        conn
+    });
+
+    // An active reader holds shared access; the deletion batch cannot start.
+    let _reader_access = coordinator.read_access().unwrap();
+    assert!(
+        done_rx
+            .recv_timeout(std::time::Duration::from_millis(50))
+            .is_err()
+    );
+
+    drop(_reader_access);
+    done_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("inline eviction should complete after the reader releases");
+    let conn = handle.join().unwrap();
+    assert_eq!(count(&conn, &t.records), 1);
+}
+
+#[test]
 fn has_excess_records_probe_matches_limit() {
     let mut conn = Connection::open_in_memory().unwrap();
     let t = table_names("has_excess");
