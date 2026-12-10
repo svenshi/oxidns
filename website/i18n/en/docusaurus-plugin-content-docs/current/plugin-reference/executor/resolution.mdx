@@ -382,6 +382,8 @@ For A/AAAA and other non-CNAME queries, cache admission requires the requested t
   - `lazy_cache_ttl` defines the stale reply TTL and keeps entries briefly available after freshness expires.
   - Stale hits trigger an asynchronous background refresh.
   - This setting does not shorten the original fresh TTL.
+  - The effective expiry is `max(original TTL, lazy_cache_ttl)`: when the original TTL is already longer, the entry expires as a whole when freshness ends and has no extra stale window. Set `lazy_cache_ttl` above those domains' original TTL to keep a stale fallback for long-TTL records.
+  - Without `short_circuit`, a stale hit continues through the downstream chain; any response produced downstream is not written back into this cache (the background refresh performs the update).
 
 #### `dump_file`
 
