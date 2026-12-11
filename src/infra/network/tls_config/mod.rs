@@ -16,7 +16,7 @@
 
 use std::sync::Once;
 
-use rustls::crypto::ring;
+use rustls::crypto::aws_lc_rs;
 
 #[cfg(feature = "_tls-client")]
 mod client;
@@ -32,14 +32,34 @@ pub use server::{load_server_tls_config, load_tls_config};
 
 static DEFAULT_PROVIDER: Once = Once::new();
 
-/// Install the ring crypto provider as the process-wide rustls default.
+/// Install the AWS-LC crypto provider as the process-wide rustls default.
 ///
 /// Idempotent: only the first call takes effect. Shared by both the client and
 /// server TLS paths and by the QUIC endpoints.
 pub fn install_default_provider() {
     DEFAULT_PROVIDER.call_once(|| {
-        ring::default_provider()
+        aws_lc_rs::default_provider()
             .install_default()
             .expect("default provider already set elsewhere");
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::NamedGroup;
+    use rustls::crypto::CryptoProvider;
+
+    use super::install_default_provider;
+
+    #[test]
+    fn default_provider_supports_hybrid_key_exchange() {
+        install_default_provider();
+        let provider = CryptoProvider::get_default().unwrap();
+        assert!(
+            provider
+                .kx_groups
+                .iter()
+                .any(|group| group.name() == NamedGroup::X25519MLKEM768)
+        );
+    }
 }

@@ -12,7 +12,7 @@ import {
   stringArrayField,
 } from "./shared";
 
-const forwardMetrics = {
+const dhcpDnsMetrics = {
   metricLabels: {
     forward_query_total: "转发查询",
     forward_success_total: "成功",
@@ -171,7 +171,25 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
     name: "Forward",
     description: "向一个或多个上游 DNS 发起查询",
     icon: "ArrowUpRight",
-    metrics: forwardMetrics,
+    metrics: {
+      ...dhcpDnsMetrics,
+      metricLabels: {
+        ...dhcpDnsMetrics.metricLabels,
+        forward_bogus_answer_total: "虚假应答丢弃",
+        forward_upstream_bogus_total: "上游虚假应答丢弃",
+      },
+      metricHelp: {
+        ...dhcpDnsMetrics.metricHelp,
+        forward_success_total: "选出 DNS 应答的转发查询总数。",
+        forward_error_total: "未能选出 DNS 应答的转发查询总数。",
+        forward_bogus_answer_total:
+          "因 answer 中的地址命中 bogus_answer_ips 而被丢弃的上游应答总数。",
+        forward_upstream_success_total:
+          "收到该上游 DNS 应答的次数，包括被过滤丢弃的应答。",
+        forward_upstream_bogus_total:
+          "该上游应答因 answer 中的地址命中 bogus_answer_ips 而被丢弃的次数。",
+      },
+    },
     configSchema: [
       {
         key: "concurrent",
@@ -195,6 +213,16 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
           { label: "优先正向答案", value: "prefer_positive" },
           { label: "负向共识", value: "consensus" },
         ],
+      },
+      {
+        ...stringArrayField(
+          "bogus_answer_ips",
+          "虚假应答地址",
+          "0.0.0.0\n127.0.0.0/8\n&rules.txt",
+          false,
+          "支持单个 IP、CIDR 和规则文件。Answer 区任一 A/AAAA 命中就丢弃整份应答。默认每次查询一个上游，多上游竞争需要提高并发上游数。",
+        ),
+        delimitedRuleList: true,
       },
       {
         key: "upstreams",
@@ -371,7 +399,7 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
     description:
       "将查询转发给默认 IPv4 / IPv6 网络的 DNS。",
     icon: "ArrowUpRight",
-    metrics: forwardMetrics,
+    metrics: dhcpDnsMetrics,
     configSchema: [
       {
         key: "ip_stack",

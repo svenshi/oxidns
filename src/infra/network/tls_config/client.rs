@@ -11,7 +11,6 @@ use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::ring;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
 
@@ -32,11 +31,7 @@ lazy_static::lazy_static! {
 /// Enables early data (0-RTT) for performance.
 fn build_secure_config() -> ClientConfig {
     install_default_provider();
-    let builder = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .unwrap();
-
-    let builder = builder.with_root_certificates({
+    let builder = ClientConfig::builder().with_root_certificates({
         let mut root_store = RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         root_store

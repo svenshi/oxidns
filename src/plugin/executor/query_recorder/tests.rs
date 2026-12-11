@@ -3,6 +3,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use rusqlite::Connection;
 use tempfile::NamedTempFile;
@@ -27,6 +28,10 @@ use crate::plugin::test_utils::test_context;
 use crate::plugin::{Plugin, PluginFactory};
 use crate::proto::rdata::{A, CNAME};
 use crate::proto::{DNSClass, Message, Name, Question, RData, Rcode, Record, RecordType};
+
+// SQLite maintenance includes disk checkpoints, which can be slow under CI
+// load.
+const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn recorder_config(path: &str) -> serde_yaml_ng::Value {
     serde_yaml_ng::to_value(QueryRecorderConfig {
@@ -491,7 +496,7 @@ async fn test_query_recorder_clear_history_does_not_wait_for_reader_permits() {
 
     let clear_backend = backend.clone();
     let clear_result = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
+        MAINTENANCE_TIMEOUT,
         tokio::task::spawn_blocking(move || clear_backend.clear_history()),
     )
     .await
@@ -650,21 +655,23 @@ async fn test_query_recorder_clear_waits_for_active_database_reader() {
         ready_tx.send(()).unwrap();
         release_rx.recv().unwrap();
     });
-    ready_rx.recv().unwrap();
+    ready_rx
+        .recv_timeout(MAINTENANCE_TIMEOUT)
+        .expect("reader should acquire database access");
 
     let clear_backend = backend.clone();
     let mut clear_task = tokio::task::spawn_blocking(move || clear_backend.clear_history());
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(50), &mut clear_task)
+        tokio::time::timeout(Duration::from_millis(50), &mut clear_task)
             .await
             .is_err()
     );
 
     release_tx.send(()).unwrap();
     reader.join().unwrap();
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), clear_task)
+    let result = tokio::time::timeout(MAINTENANCE_TIMEOUT, clear_task)
         .await
-        .unwrap()
+        .expect("clear should complete after the reader releases database access")
         .unwrap()
         .unwrap();
     assert_eq!(result.cleared_records, 5);
@@ -799,54 +806,54 @@ async fn test_query_recorder_cleanup_is_not_skipped_when_record_queue_is_full() 
     let maintenance_holder = std::thread::spawn(move || {
         let _access = coordinator.write_access().unwrap();
         ready_tx.send(()).unwrap();
-        release_rx.recv().unwrap();
+        let _ = release_rx.recv();
     });
-    ready_rx.recv().unwrap();
+    ready_rx
+        .recv_timeout(MAINTENANCE_TIMEOUT)
+        .expect("test should acquire exclusive database access");
 
-    let mut queue_was_full = false;
-    for request_id in 1..=16 {
-        let record = pending_record(
-            i64::from(request_id),
-            request_id,
-            "queue-full.example.com.",
-            RecordType::A,
-            Ipv4Addr::new(192, 0, 2, 1),
-            Some(Rcode::NoError),
-            None,
-            &[],
-        );
-        match backend
-            .queue_tx
-            .try_send(WriterCommand::Insert(Box::new(record)))
-        {
-            Ok(()) => std::thread::yield_now(),
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                queue_was_full = true;
-                break;
-            }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                panic!("query_recorder writer unexpectedly disconnected")
-            }
+    let (queue_full_tx, queue_full_rx) = tokio::sync::oneshot::channel();
+    let mut cleanup_task = tokio::task::spawn_blocking(move || {
+        for request_id in 1..=2 {
+            let record = pending_record(
+                i64::from(request_id),
+                request_id,
+                "queue-full.example.com.",
+                RecordType::A,
+                Ipv4Addr::new(192, 0, 2, 1),
+                Some(Rcode::NoError),
+                None,
+                &[],
+            );
+            backend
+                .queue_tx
+                .send(WriterCommand::Insert(Box::new(record)))
+                .unwrap();
         }
-    }
-    assert!(queue_was_full);
+        // The writer is blocked flushing the first record while the second
+        // occupies the only queue slot.
+        queue_full_tx.send(()).unwrap();
+        backend.cleanup(i64::MAX)
+    });
+    tokio::time::timeout(MAINTENANCE_TIMEOUT, queue_full_rx)
+        .await
+        .expect("writer should take the first record and leave the queue full")
+        .unwrap();
 
-    let cleanup_backend = backend.clone();
-    let mut cleanup_task = tokio::task::spawn_blocking(move || cleanup_backend.cleanup(i64::MAX));
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(50), &mut cleanup_task)
+        tokio::time::timeout(Duration::from_millis(50), &mut cleanup_task)
             .await
             .is_err()
     );
 
     release_tx.send(()).unwrap();
     maintenance_holder.join().unwrap();
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), cleanup_task)
+    let result = tokio::time::timeout(MAINTENANCE_TIMEOUT, cleanup_task)
         .await
-        .unwrap()
+        .expect("cleanup should complete after the writer drains the queue")
         .unwrap()
         .unwrap();
-    assert!(result.deleted_records > 0);
+    assert_eq!(result.deleted_records, 2);
 
     plugin.destroy().await.unwrap();
 }

@@ -176,7 +176,7 @@ where
         let timestamp = format!(
             "{}",
             Timestamp::now()
-                .to_zoned(self.timezone.clone())
+                .to_zoned_datetime(self.timezone.clone())
                 .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
         );
 

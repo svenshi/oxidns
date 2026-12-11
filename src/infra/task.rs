@@ -278,12 +278,13 @@ impl TaskSchedule {
                 timezone,
                 crontab,
             } => {
-                let timestamp = Timestamp::from_millisecond(now.unix_ms).map_err(|error| {
-                    DnsError::runtime(format!(
-                        "failed to build timestamp '{}' for cron schedule '{} {}': {error}",
-                        now.unix_ms, expression, timezone
-                    ))
-                })?;
+                let timestamp =
+                    cronexpr::jiff::Timestamp::from_millisecond(now.unix_ms).map_err(|error| {
+                        DnsError::runtime(format!(
+                            "failed to build timestamp '{}' for cron schedule '{} {}': {error}",
+                            now.unix_ms, expression, timezone
+                        ))
+                    })?;
                 let next = crontab.find_next(timestamp).map_err(|error| {
                     DnsError::runtime(format!(
                         "failed to compute next run for cron schedule '{} {}': {error}",

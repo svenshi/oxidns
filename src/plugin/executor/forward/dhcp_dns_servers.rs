@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
+use super::bogus::BogusAnswerFilter;
 use super::config::{MAX_CONCURRENT_QUERIES, resolve_active_concurrent};
 use super::is_timeout_error;
 use super::metrics::ForwardMetrics;
@@ -498,26 +499,33 @@ impl DhcpDnsServersForwarder {
             upstreams => {
                 let count = self.active_concurrent(upstreams.len());
                 let mut queries = JoinSet::new();
-                for upstream in upstreams.iter().take(count) {
+                for (index, upstream) in upstreams.iter().take(count).enumerate() {
                     let upstream = upstream.clone();
                     let message = request.clone();
-                    queries.spawn(
-                        async move { upstream.query_with_deadline(message, deadline).await },
-                    );
+                    queries.spawn(async move {
+                        (index, upstream.query_with_deadline(message, deadline).await)
+                    });
                 }
                 let question = match self.response_selection {
                     ResponseSelectionMode::Fastest => None,
                     _ => request.first_question(),
                 };
-                let (selected, error, timed_out) =
-                    select_response(&mut queries, count, question, self.response_selection).await;
-                selected.ok_or_else(|| QueryFailure {
+                let outcome = select_response(
+                    &mut queries,
+                    count,
+                    question,
+                    self.response_selection,
+                    &BogusAnswerFilter::default(),
+                    &self.metrics,
+                )
+                .await;
+                outcome.selected.ok_or_else(|| QueryFailure {
                     error: DnsError::plugin(format!(
                         "dhcp_dns_servers plugin '{}': {}",
                         self.tag,
-                        error.as_deref().unwrap_or("no upstream response")
+                        outcome.last_error.as_deref().unwrap_or("no upstream response")
                     )),
-                    timed_out,
+                    timed_out: outcome.timed_out,
                 })
             }
         }
