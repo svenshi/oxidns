@@ -61,6 +61,14 @@ export const pluginFieldDocs = {
     restore_request:
       "- 类型：`boolean`；必填：否；默认值：`true`\n- 开启时在正常退出、错误、提前结束或取消时恢复进入插件的整份请求，包括下游修改，即使没有删除 Option\n- 关闭时保留请求修改；响应、marks 和扩展属性均不回滚\n- next 包含当前 sequence 的剩余链路；使用子 sequence 限定过滤范围\n- 无 continuation 时，开启恢复最终请求不变；关闭时保留过滤结果",
   },
+  dhcp_dns_servers: {
+    ip_stack: "按上游服务器地址族过滤：dual（默认）、ipv4 或 ipv6。",
+    gateway_fallback:
+      "default：没有发现 DNS 才回退；true：所选响应没有完整答案或查询失败时也回退；false：不回退。",
+    concurrent: "默认并发查询所有发现的 DNS 地址，最多 32 个。",
+    response_selection: "与 forward 的响应选择策略相同；默认 balanced。",
+    short_circuit: "成功收到 DNS 响应后停止执行链；默认 false。",
+  },
   forward: {
     concurrent:
       "- 类型：`integer`；必填：否；默认值：`1`\n- 取值范围：实际运行时会限制在 `1..=32`，且不会超过上游数量。\n- 作用：定义多上游模式下的并发查询扇出数。\n- 运行影响：\n  - 值越大，多上游竞争越积极，但同时会增加上游请求量。\n  - 推荐常规配置使用 `2..=8`；更高值适合短期观测或明确需要多协议竞速的场景。",
