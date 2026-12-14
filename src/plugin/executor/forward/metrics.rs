@@ -17,9 +17,10 @@ use crate::infra::observability::metrics::{MetricLabel, MetricSample, MetricSink
 pub(super) struct UpstreamMetrics {
     name: String,
     query_total: AtomicU64,
-    success_total: AtomicU64,
+    pub(super) success_total: AtomicU64,
     error_total: AtomicU64,
     timeout_total: AtomicU64,
+    pub(super) adopted_total: AtomicU64,
     pub(super) bogus_total: AtomicU64,
     latency_count: AtomicU64,
     latency_sum_ms: AtomicU64,
@@ -33,6 +34,7 @@ impl UpstreamMetrics {
             success_total: AtomicU64::new(0),
             error_total: AtomicU64::new(0),
             timeout_total: AtomicU64::new(0),
+            adopted_total: AtomicU64::new(0),
             bogus_total: AtomicU64::new(0),
             latency_count: AtomicU64::new(0),
             latency_sum_ms: AtomicU64::new(0),
@@ -141,6 +143,14 @@ impl ForwardMetrics {
         }
     }
 
+    /// Count one forward query whose selected response came from this upstream.
+    #[inline]
+    pub(super) fn record_upstream_adopted(&self, idx: usize) {
+        if let Some(up) = self.upstreams.get(idx) {
+            up.adopted_total.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Count one upstream response discarded by `bogus_answer_ips`.
     #[inline]
     pub(super) fn record_bogus_answer(&self, idx: usize) {
@@ -241,6 +251,12 @@ impl MetricSource for ForwardMetrics {
                 up.timeout_total.load(Ordering::Relaxed),
             ));
             sink.emit(MetricSample::counter(
+                "forward_upstream_adopted_total",
+                "Total forward queries whose response from this upstream was selected as the answer returned by the forward plugin.",
+                &labels,
+                up.adopted_total.load(Ordering::Relaxed),
+            ));
+            sink.emit(MetricSample::counter(
                 "forward_upstream_bogus_total",
                 "Total responses from this upstream discarded because an answer address matched bogus_answer_ips.",
                 &labels,
@@ -319,6 +335,28 @@ mod tests {
             .samples
             .iter()
             .filter(|(name, _, _)| name == "forward_upstream_bogus_total")
+            .map(|(_, upstream, value)| (upstream.as_deref(), *value))
+            .collect();
+        assert_eq!(got, vec![(Some("u0"), 2), (Some("u1"), 1)]);
+    }
+
+    #[test]
+    fn upstream_adopted_metric_is_emitted_per_upstream() {
+        let metrics = ForwardMetrics::new(
+            "forward-test".to_string(),
+            vec!["u0".to_string(), "u1".to_string()],
+        );
+        metrics.record_upstream_adopted(0);
+        metrics.record_upstream_adopted(0);
+        metrics.record_upstream_adopted(1);
+
+        let mut sink = CollectSink::default();
+        metrics.collect(&mut sink);
+
+        let got: Vec<_> = sink
+            .samples
+            .iter()
+            .filter(|(name, _, _)| name == "forward_upstream_adopted_total")
             .map(|(_, upstream, value)| (upstream.as_deref(), *value))
             .collect();
         assert_eq!(got, vec![(Some("u0"), 2), (Some("u1"), 1)]);

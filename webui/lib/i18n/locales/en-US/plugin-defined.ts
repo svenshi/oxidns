@@ -508,6 +508,7 @@ export const enUSPluginDefined = {
           forward_upstream_error_total: "Upstream failures",
           forward_upstream_timeout_total: "Upstream timeouts",
           forward_upstream_bogus_total: "Upstream bogus answers dropped",
+          forward_upstream_adopted_total: "Upstream answers adopted",
           forward_upstream_latency_count: "Upstream latency samples",
           forward_upstream_latency_sum_ms: "Upstream total latency (ms)",
         },
@@ -538,6 +539,8 @@ export const enUSPluginDefined = {
             "The number of times this upstream request has timed out.",
           forward_upstream_bogus_total:
             "The number of responses from this upstream discarded because an answer address matched bogus_answer_ips.",
+          forward_upstream_adopted_total:
+            "The number of forward queries whose selected response came from this upstream; failed queries and discarded responses are excluded.",
           forward_upstream_latency_count:
             "The number of requests included in this upstream latency statistics.",
           forward_upstream_latency_sum_ms:

@@ -53,6 +53,8 @@ enum NegativeResponseKey {
 pub(super) struct SelectedResponse {
     pub(super) message: Message,
     pub(super) disposition: Option<ResponseDisposition>,
+    /// Index of the upstream whose response was selected.
+    pub(super) upstream_idx: usize,
 }
 
 /// Result of one concurrent selection round.
@@ -74,10 +76,10 @@ struct SelectionState<'a> {
     completed: usize,
     last_error: Option<String>,
     last_timeout: bool,
-    best_response: Option<Message>,
+    best_response: Option<(usize, Message)>,
     best_response_rank: Option<u8>,
     best_response_disposition: Option<ResponseDisposition>,
-    best_negative_response: Option<Message>,
+    best_negative_response: Option<(usize, Message)>,
     best_negative_disposition: Option<ResponseDisposition>,
     negative_votes: usize,
     nxdomain_votes: usize,
@@ -142,7 +144,7 @@ impl<'a> SelectionState<'a> {
             if let Some(key) = negative_response_key(disposition) {
                 self.record_negative_vote(key);
             }
-            self.best_negative_response = Some(response);
+            self.best_negative_response = Some((idx, response));
             self.best_negative_disposition = Some(disposition);
             return Some(class);
         }
@@ -151,7 +153,7 @@ impl<'a> SelectionState<'a> {
             .best_response_rank
             .is_none_or(|best_rank| response_rank >= best_rank)
         {
-            self.best_response = Some(response);
+            self.best_response = Some((idx, response));
             self.best_response_rank = Some(response_rank);
             self.best_response_disposition = Some(disposition);
         }
@@ -176,18 +178,22 @@ impl<'a> SelectionState<'a> {
             return Some(selected);
         }
 
-        self.best_response.take().map(|message| SelectedResponse {
-            message,
-            disposition: self.best_response_disposition.take(),
-        })
+        self.best_response
+            .take()
+            .map(|(upstream_idx, message)| SelectedResponse {
+                message,
+                disposition: self.best_response_disposition.take(),
+                upstream_idx,
+            })
     }
 
     fn take_negative_response(&mut self) -> Option<SelectedResponse> {
         self.best_negative_response
             .take()
-            .map(|message| SelectedResponse {
+            .map(|(upstream_idx, message)| SelectedResponse {
                 message,
                 disposition: self.best_negative_disposition.take(),
+                upstream_idx,
             })
     }
 
@@ -271,6 +277,7 @@ async fn select_fastest(
                     selected: Some(SelectedResponse {
                         message: response,
                         disposition: None,
+                        upstream_idx: idx,
                     }),
                     last_error: None,
                     timed_out: false,
