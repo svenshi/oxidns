@@ -12,9 +12,12 @@ use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
+use rustls::{
+    ClientConfig, ConfigBuilder, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
+    WantsVerifier,
+};
 
-use super::install_default_provider;
+use super::crypto_provider;
 
 lazy_static::lazy_static! {
     /// Secure TLS configuration with certificate validation
@@ -25,13 +28,18 @@ lazy_static::lazy_static! {
 
 }
 
+fn client_config_builder() -> ConfigBuilder<ClientConfig, WantsVerifier> {
+    ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("AWS-LC supports the default TLS protocol versions")
+}
+
 /// Build secure TLS client configuration
 ///
 /// Uses system root certificates for validation.
 /// Enables early data (0-RTT) for performance.
 fn build_secure_config() -> ClientConfig {
-    install_default_provider();
-    let builder = ClientConfig::builder().with_root_certificates({
+    let builder = client_config_builder().with_root_certificates({
         let mut root_store = RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         root_store
@@ -46,8 +54,7 @@ fn build_secure_config() -> ClientConfig {
 ///
 /// **WARNING**: Skips all certificate validation. Use only for testing!
 fn build_insecure_config() -> ClientConfig {
-    install_default_provider();
-    let mut config = ClientConfig::builder()
+    let mut config = client_config_builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoCertVerification))
         .with_no_client_auth();
@@ -67,13 +74,12 @@ pub(crate) fn secure_client_config() -> ClientConfig {
 pub(crate) fn secure_client_config_with_additional_roots(
     additional_roots: impl IntoIterator<Item = CertificateDer<'static>>,
 ) -> Result<ClientConfig, rustls::Error> {
-    install_default_provider();
     let mut root_store = RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     for certificate in additional_roots {
         root_store.add(certificate)?;
     }
-    Ok(ClientConfig::builder()
+    Ok(client_config_builder()
         .with_root_certificates(root_store)
         .with_no_client_auth())
 }

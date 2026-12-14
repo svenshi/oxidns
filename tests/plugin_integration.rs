@@ -6349,8 +6349,10 @@ async fn connect_drain_test_client(
         } else {
             &rustls::version::TLS13
         };
-        oxidns::infra::network::tls_config::install_default_provider();
-        let config = rustls::ClientConfig::builder_with_protocol_versions(&[version])
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[version])
+            .map_err(|error| DnsError::runtime(error.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
@@ -6671,7 +6673,10 @@ plugins:
                 .add(cert?)
                 .map_err(|error| DnsError::runtime(error.to_string()))?;
         }
-        let mut tls = rustls::ClientConfig::builder()
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|error| DnsError::runtime(error.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         tls.alpn_protocols = vec![b"doq".to_vec()];
