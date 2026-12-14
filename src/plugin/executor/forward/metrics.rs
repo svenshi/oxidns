@@ -17,11 +17,11 @@ use crate::infra::observability::metrics::{MetricLabel, MetricSample, MetricSink
 pub(super) struct UpstreamMetrics {
     name: String,
     query_total: AtomicU64,
-    pub(super) success_total: AtomicU64,
+    success_total: AtomicU64,
     error_total: AtomicU64,
     timeout_total: AtomicU64,
-    pub(super) adopted_total: AtomicU64,
-    pub(super) bogus_total: AtomicU64,
+    adopted_total: AtomicU64,
+    bogus_total: AtomicU64,
     latency_count: AtomicU64,
     latency_sum_ms: AtomicU64,
 }
@@ -46,6 +46,21 @@ impl UpstreamMetrics {
         let elapsed = AppClock::elapsed_millis().saturating_sub(start_ms);
         self.latency_count.fetch_add(1, Ordering::Relaxed);
         self.latency_sum_ms.fetch_add(elapsed, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(super) fn success_count(&self) -> u64 {
+        self.success_total.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn adopted_count(&self) -> u64 {
+        self.adopted_total.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn bogus_count(&self) -> u64 {
+        self.bogus_total.load(Ordering::Relaxed)
     }
 }
 

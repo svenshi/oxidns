@@ -191,7 +191,7 @@ fn adopted_counts(metrics: &ForwardMetrics) -> Vec<u64> {
     metrics
         .upstreams
         .iter()
-        .map(|up| up.adopted_total.load(Ordering::Relaxed))
+        .map(|up| up.adopted_count())
         .collect()
 }
 
@@ -404,7 +404,7 @@ async fn single_success_stops_when_short_circuit_enabled() {
     assert_eq!(metrics.query_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.success_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.latency_count.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 0);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 0);
 }
 
 #[tokio::test]
@@ -999,7 +999,7 @@ async fn single_discards_bogus_answer() {
     assert_eq!(metrics.success_total.load(Ordering::Relaxed), 0);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
     assert_eq!(metrics.latency_count.load(Ordering::Relaxed), 1);
 }
 
@@ -1053,8 +1053,8 @@ async fn balanced_skips_bogus_answer_and_selects_real_one() {
         vec![IpAddr::from(Ipv4Addr::new(192, 0, 2, 1))]
     );
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[1].bogus_total.load(Ordering::Relaxed), 0);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
+    assert_eq!(metrics.upstreams[1].bogus_count(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1082,7 +1082,7 @@ async fn bogus_drops_are_counted_when_selection_is_cancelled() {
         _ = tokio::time::sleep(Duration::from_millis(10)) => {}
     }
     drop(request);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
 }
 
@@ -1118,8 +1118,8 @@ async fn fastest_skips_bogus_answer() {
         vec![IpAddr::from(Ipv4Addr::new(192, 0, 2, 1))]
     );
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[1].bogus_total.load(Ordering::Relaxed), 0);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
+    assert_eq!(metrics.upstreams[1].bogus_count(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1151,8 +1151,8 @@ async fn consensus_does_not_count_bogus_answer_as_positive() {
     assert!(matches!(step, ExecStep::Next));
     assert_eq!(response.rcode(), Rcode::NXDomain);
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[1].bogus_total.load(Ordering::Relaxed), 0);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
+    assert_eq!(metrics.upstreams[1].bogus_count(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1187,8 +1187,8 @@ async fn all_bogus_upstreams_fail_with_dropped_count() {
     assert!(context.response().is_none());
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 2);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[1].bogus_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
+    assert_eq!(metrics.upstreams[1].bogus_count(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1225,8 +1225,8 @@ async fn mixed_bogus_and_transport_error_reports_both() {
     assert!(context.response().is_none());
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.upstreams[1].bogus_total.load(Ordering::Relaxed), 0);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
+    assert_eq!(metrics.upstreams[1].bogus_count(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1426,7 +1426,7 @@ async fn bogus_drops_do_not_increment_adopted() {
     forwarder.execute(&mut context).await.unwrap();
 
     assert_eq!(adopted_counts(&metrics), vec![0, 1]);
-    assert_eq!(metrics.upstreams[0].bogus_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.upstreams[0].bogus_count(), 1);
     assert_adopted_matches_success(&metrics);
 }
 
@@ -1495,9 +1495,6 @@ async fn single_bogus_drop_does_not_increment_adopted() {
     forwarder.execute(&mut context).await.unwrap_err();
 
     assert_eq!(adopted_counts(&metrics), vec![0, 0]);
-    assert_eq!(
-        metrics.upstreams[0].success_total.load(Ordering::Relaxed),
-        1
-    );
+    assert_eq!(metrics.upstreams[0].success_count(), 1);
     assert_eq!(metrics.success_total.load(Ordering::Relaxed), 0);
 }
