@@ -263,6 +263,8 @@ export const zhCNWebui = {
     collapse: "还原详情宽度",
     expandLabel: "放大",
     collapseLabel: "还原",
+    expandHeader: "展开标题栏",
+    collapseHeader: "收起标题栏",
     closeDetail: "关闭详情",
   },
   pluginDelete: {

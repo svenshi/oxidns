@@ -337,6 +337,8 @@ export const WEBUI = {
     collapse: "webui.pluginDetail.collapse",
     expandLabel: "webui.pluginDetail.expandLabel",
     collapseLabel: "webui.pluginDetail.collapseLabel",
+    expandHeader: "webui.pluginDetail.expandHeader",
+    collapseHeader: "webui.pluginDetail.collapseHeader",
     closeDetail: "webui.pluginDetail.closeDetail",
   },
   pluginDelete: {
