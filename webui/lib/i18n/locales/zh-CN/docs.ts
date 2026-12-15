@@ -9,6 +9,10 @@ export const zhCNDocs = {
       "- 类型：`string`；必填：是；默认值：无\n- 作用：指定处理该监听器全部请求的入口执行器，通常为sequence插件。\n- 配置要求：\n  - 必须引用已定义的执行器插件。\n  - 常见取值为某个 `sequence` 的 `tag`。\n- 运行影响：\n  - 所有进入当前 `udp_server` 的请求都会交由该执行器继续处理。\n  - 若引用不存在或类型错误，插件初始化将失败。",
     listen:
       "- 类型：`string`；必填：是；默认值：无\n- 作用：指定 UDP 监听地址。\n- 支持格式：\n  - `ip:port`\n  - `:port`\n- 运行影响：\n  - 决定监听器绑定的地址与端口。\n  - 地址无效、端口冲突或绑定失败时，监听器无法启动。",
+    workers:
+      "- 类型：`integer`；必填：否；默认值：Linux 下为 `available_parallelism().clamp(1, 8)`，其他平台及随机端口 `:0` 为 `1`\n- 作用：指定并发 `SO_REUSEPORT` UDP 接收循环数量。\n- 配置要求：\n  - 必须为大于等于 `1` 的整数。\n  - 大于 `1` 时要求操作系统支持 `SO_REUSEPORT`。\n- 运行影响：\n  - 在 Linux 等支持 `SO_REUSEPORT` 哈希分发的平台上，可并行分担高并发 UDP 收包压力。\n  - 通常保持自动选择即可：worker 数与可用 CPU 数一致时吞吐与尾延迟较为均衡，UDP 流量特别高时适当增加可能进一步提升吞吐。\n  - 总缓冲容量约为 `workers × socket_buffer_size`，worker 越多，过载时排队的请求也越多。",
+    socket_buffer_size:
+      "- 类型：`string` 或 `integer`；必填：否；默认值：`128kb`\n- 作用：设置每个 worker socket 的接收与发送缓冲区（`SO_RCVBUF` / `SO_SNDBUF`）大小。\n- 配置要求：\n  - 纯字节数，或带二进制单位的大小，单位不区分大小写，如 `64kb`、`128KiB`、`1mb`。\n  - 必须大于 `0` 且不超过 `4mb`。\n- 运行影响：\n  - 通常无需配置，默认值适合大多数部署。\n  - 极高并发、突发流量或出现 UDP 接收缓冲区丢包时，可考虑调大到 `256kb` 或 `512kb`。\n  - 缓冲区越大越能吸收突发、减少丢包，但内存占用更多，过载时尾延迟也更高。",
   },
   tcp_server: {
     entry:
