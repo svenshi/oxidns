@@ -129,6 +129,10 @@ zoneparser = { package = "oxidns-zoneparser", version = "0.1", path = "crates/zo
 # Service management
 service-manager = "0.11"
 
+[target.'cfg(all(not(target_env = "msvc"), target_pointer_width = "64"))'.dependencies]
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+mimalloc = "0.1.52"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 ripset = { package = "oxidns-ripset", version = "0.1", path = "crates/ripset", optional = true }
 
