@@ -74,8 +74,8 @@ compared.
 
 Instruction and allocation changes are shown only when fixture identity,
 iterations, profile, features, compiler, OS and architecture, runner image OS,
-hotpath version, and Callgrind version match. Weekly image build numbers remain
-in report metadata for diagnosis and do not invalidate comparisons by themselves.
+and Callgrind version match. Comparisons can span different hotpath versions and
+weekly runner image builds. Reports retain both versions for diagnosis.
 A changed fixture starts a new comparison baseline.
 Native-only cases show their current timing/allocation values without an
 instruction delta. Raw reports remain inspectable when comparison is skipped.

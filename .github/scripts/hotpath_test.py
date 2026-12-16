@@ -115,10 +115,9 @@ class ReportTest(unittest.TestCase):
         self.assertIsNotNone(hotpath.compatibility(report, combined()))
 
     def test_changed_fixture_tool_or_iterations_is_not_comparable(self):
-        for group, field in [('provenance', 'fixture_sha256'), ('provenance', 'profile'),
-                             ('provenance', 'features'), ('native', 'version')]:
+        for field in ('fixture_sha256', 'profile', 'features'):
             current = combined()
-            current[group][field] = 'changed'
+            current['provenance'][field] = 'changed'
             self.assertIsNotNone(hotpath.compatibility(current, combined()))
         current = combined()
         current['iterations'] = 20
@@ -134,6 +133,7 @@ class ReportTest(unittest.TestCase):
             baseline.mkdir()
             previous = combined()
             changed = copy.deepcopy(previous)
+            changed['native']['version'] = changed['callgrind']['version'] = 'new-version'
             changed['callgrind']['functions_icount']['data'][0]['total'] = '24,690'
             (baseline / 'case.json').write_text(json.dumps(previous))
             (current / 'case.json').write_text(json.dumps(changed))

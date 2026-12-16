@@ -153,8 +153,6 @@ def compatibility(current, baseline):
     for field in ('rustc', 'os'):
         if current['native']['meta'][field] != baseline['native']['meta'][field]:
             return f'{field} changed'
-    if current['native']['version'] != baseline['native']['version']:
-        return 'hotpath version changed'
     current_tool = (current.get('callgrind') or {}).get('functions_icount', {}).get('tool')
     baseline_tool = (baseline.get('callgrind') or {}).get('functions_icount', {}).get('tool')
     if not current_tool or current_tool != baseline_tool:
