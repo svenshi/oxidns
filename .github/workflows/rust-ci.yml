@@ -156,6 +156,10 @@ jobs:
       - name: Run tests
         run: cargo test --locked --workspace --all-features --verbose
 
+      - name: Check native Linux route discovery
+        if: runner.os == 'Linux' && matrix.run_build
+        run: cargo test --locked --all-features --lib default_resolver -- --ignored
+
       - name: Build
         if: matrix.run_build
         run: cargo build --locked --workspace --all-features --verbose

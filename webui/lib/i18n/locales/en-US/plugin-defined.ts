@@ -549,6 +549,96 @@ export const enUSPluginDefined = {
         },
       },
     },
+    dhcp_dns_servers: {
+      name: "DHCP DNS",
+      description:
+        "Forward queries to DNS on the default IPv4 and IPv6 networks.",
+      fields: {
+        ip_stack: {
+          label: "Upstream IP stack",
+          description: "Defaults to dual-stack. Filters upstream addresses, not query types.",
+          options: { dual: "Dual-stack", ipv4: "IPv4 only", ipv6: "IPv6 only" },
+        },
+        gateway_fallback: {
+          label: "Gateway fallback",
+          description: "Choose when to try the default gateway as a DNS server.",
+          options: {
+            default: "Only if no DNS is discovered (default)",
+            true: "Also if no answer is found",
+            false: "Never fall back",
+          },
+        },
+        concurrent: {
+          label: "Number of concurrent upstreams",
+          description:
+            "If omitted, query all discovered servers concurrently, up to 32.",
+        },
+        response_selection: {
+          label: "Response selection",
+          description: "Defaults to balanced.",
+          options: {
+            fastest: "Fastest response",
+            balanced: "Balanced",
+            prefer_positive: "Prefer positive answer",
+            consensus: "Negative consensus",
+          },
+        },
+        short_circuit: {
+          label: "Stop on success",
+          description:
+            "Stop the executor chain after receiving a DNS response.",
+        },
+      },
+      metrics: {
+        labels: {
+          forward_query_total: "Forwarded queries",
+          forward_success_total: "Successful forwards",
+          forward_error_total: "Forward failures",
+          forward_timeout_total: "Forward timeouts",
+          forward_incomplete_alias_selected_total: "Incomplete alias responses",
+          forward_latency_count: "Latency samples",
+          forward_latency_sum_ms: "Total latency (ms)",
+          forward_upstream_query_total: "Upstream queries",
+          forward_upstream_success_total: "Upstream successes",
+          forward_upstream_error_total: "Upstream failures",
+          forward_upstream_timeout_total: "Upstream timeouts",
+          forward_upstream_latency_count: "Upstream latency samples",
+          forward_upstream_latency_sum_ms: "Upstream total latency (ms)",
+        },
+        help: {
+          forward_query_total:
+            "The total number of queries initiated by the forwarding executor.",
+          forward_success_total:
+            "The number of forward queries that selected a DNS response.",
+          forward_error_total:
+            "The number of forward queries that failed to select a DNS response.",
+          forward_timeout_total:
+            "The total number of queries that did not receive a response from the upstream due to timeout.",
+          forward_incomplete_alias_selected_total:
+            "The number of times a selection-aware concurrent mode (balanced, prefer_positive, consensus) picked an incomplete CNAME alias response as the best available result; single-upstream and fastest modes are excluded.",
+          forward_latency_count:
+            "The number of completed queries included in latency statistics.",
+          forward_latency_sum_ms:
+            "Total latency in milliseconds for all completed forwarded queries.",
+          forward_upstream_query_total:
+            "The total number of requests made to this upstream.",
+          forward_upstream_success_total:
+            "The number of DNS responses received from this upstream.",
+          forward_upstream_error_total:
+            "The number of times this upstream request failed.",
+          forward_upstream_timeout_total:
+            "The number of times this upstream request has timed out.",
+          forward_upstream_latency_count:
+            "The number of requests included in this upstream latency statistics.",
+          forward_upstream_latency_sum_ms:
+            "The total latency (in milliseconds) of all requests to this upstream.",
+        },
+        derived: {
+          "percent:forward_success_total/forward_query_total": "Success rate",
+          "latency:forward": "Average latency",
+        },
+      },
+    },
     cache: {
       name: "Cache",
       description:

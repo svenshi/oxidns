@@ -657,6 +657,10 @@ impl<C: Connection> Drop for PipelinePool<C> {
         if let Some(handle) = task_handle {
             handle.stop_detached();
         }
+        // The connection owns a listener task, so dropping slots is not enough.
+        for slot in self.slots.load().iter() {
+            slot.close();
+        }
     }
 }
 
@@ -788,6 +792,43 @@ mod tests {
             release_notified: Notify::new(),
             maintenance_task_handle: Mutex::new(None),
         }
+    }
+
+    #[tokio::test]
+    async fn test_drop_releases_udp_listener_owned_connection() {
+        use crate::infra::network::upstream::conn::UdpConnectionBuilder;
+
+        AppClock::start();
+        let endpoint = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let info = Arc::new(
+            ConnectionInfo::with_addr(&format!("udp://{}", endpoint.local_addr().unwrap()))
+                .unwrap(),
+        );
+        let pool = PipelinePool::new(
+            info.clone(),
+            PoolSize { min: 0, max: 1 },
+            1,
+            Duration::from_secs(60),
+            Box::new(UdpConnectionBuilder::new(&info, 1)),
+            QueryTimeoutPolicy::Retire,
+            Duration::from_secs(1),
+        );
+        let lease = pool
+            .acquire(QueryDeadline::new(Duration::from_secs(1)))
+            .await
+            .unwrap();
+        let old_connection = Arc::downgrade(&lease.slot.conn);
+        drop(lease);
+        assert!(old_connection.upgrade().is_some());
+
+        drop(pool);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while old_connection.upgrade().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the retired pool's UDP listener must release the connection");
     }
 
     #[tokio::test]

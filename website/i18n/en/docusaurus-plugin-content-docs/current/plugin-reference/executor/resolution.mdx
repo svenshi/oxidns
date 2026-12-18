@@ -326,6 +326,41 @@ Per-upstream series are also exported with an `upstream` label (the upstream tag
 
 ---
 
+## `dhcp_dns_servers`
+
+<PluginAvailability from="full" />
+
+Custom builds can enable `plugin-dhcp-dns-servers` directly. The `minimal` and `standard` bundles omit it by default.
+
+Discovers DNS upstreams on the default IPv4 and IPv6 networks. It skips loopback, local interface addresses, and IPv6 link-local addresses. It does not guess upstreams from a global resolver list, append search suffixes, or use broadcast or mDNS.
+
+```yaml
+- tag: forward_local
+  type: dhcp_dns_servers
+  args:
+    ip_stack: dual
+    gateway_fallback: default
+    short_circuit: true
+```
+
+- `ip_stack`: `dual` (default) combines both families. `ipv4` and `ipv6` limit the DNS **servers**, not the A or AAAA query types.
+- `gateway_fallback`: only try gateways in the selected address families. IPv6 gateways that need an interface scope (such as `fe80::/10`) are excluded.
+  - `default` (if omitted): try gateways only when no usable DNS server was discovered in any selected family. In dual-stack mode, a discovery in either family prevents fallback.
+  - `true`: also try gateways if the discovered DNS queries fail, or if the reply chosen by `response_selection` has no complete answer (such as NXDOMAIN or an empty answer). Both stages share one 5-second query deadline, so gateway attempts use only the time remaining. An address already tried is not queried again. If the gateway does not return a complete answer before that deadline, keep the original DNS reply, if any.
+  - `false`: never use the default gateway as a fallback. A DNS address explicitly advertised by DHCP or RA is still used, even if it happens to be the gateway.
+- `concurrent`: By default, queries all discovered addresses concurrently (at most 32). Set to `1` to query only the first address per phase. Discovered DNS and gateway fallback are separate phases.
+- `response_selection`: Uses the same selection modes as [`forward`](#forward), defaulting to `balanced`.
+- `short_circuit`: Stops the chain after a successful response when enabled; defaults to `false`.
+- Static `upstreams` are not accepted. Use `forward` to set fixed upstreams.
+
+A failed read does not discard successfully discovered DNS servers. If no usable addresses were found, `default` does not treat a failed read as no announcement, but `true` can still try a known gateway. Unsupported sources, such as IPv6 DNS announcements on Windows, do not count as transient failures. On macOS, the default IPv4 service's DHCP option is read directly, so a missing option is distinct from a failed read.
+
+The plugin starts discovery during initialization. Queries fail promptly before a valid snapshot is ready. Network notifications invalidate the old snapshot; periodic refresh and retry with backoff cover missed notifications and discovery errors. Discovered addresses are queried over plain DNS. DHCP may advertise public resolvers, so this is not a LAN-only guarantee. Do not share answer caches across networks for local names. If names must stay on the LAN, use an explicitly configured trusted LAN resolver.
+
+Runtime platforms: Linux reads simple default routes from the main routing table, local addresses, and network events directly from the kernel without iproute2. Policy routing and multipath default routes are not supported. The NetworkManager path reads DHCPv6 options but does not independently discover RA-only DNS (RDNSS); the systemd-networkd path can read DHCPv6 and RA DNS with source information. macOS reads dynamic DHCPv6/RA state for the default IPv6 network service. Windows does not use an API that separates DHCPv6/RA from manual IPv6 DNS, so its IPv6 path is limited to the eligible gateway fallback. The plugin does not consume effective per-interface IPv6 DNS lists. A DNS-only change may not trigger a network notification, so periodic refresh also checks it.
+
+---
+
 ## `cache`
 
 <PluginAvailability from="minimal" />

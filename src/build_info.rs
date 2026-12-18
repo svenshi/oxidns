@@ -142,6 +142,11 @@ fn enabled_public_features() -> Vec<&'static str> {
         cfg!(feature = "plugin-ipset"),
         "plugin-ipset",
     );
+    push_feature(
+        &mut features,
+        cfg!(feature = "plugin-dhcp-dns-servers"),
+        "plugin-dhcp-dns-servers",
+    );
     push_feature(&mut features, cfg!(feature = "plugin-cron"), "plugin-cron");
     push_feature(
         &mut features,
@@ -218,6 +223,17 @@ mod tests {
 
         assert_eq!(info.version, VERSION);
         assert_eq!(info.bundle, PRIMARY_BUNDLE);
+        assert_eq!(
+            info.enabled_features.contains(&"plugin-dhcp-dns-servers"),
+            cfg!(feature = "plugin-dhcp-dns-servers")
+        );
+        assert_eq!(
+            info.supported_plugins
+                .executors
+                .iter()
+                .any(|kind| kind == "dhcp_dns_servers"),
+            cfg!(feature = "plugin-dhcp-dns-servers")
+        );
         assert!(
             info.supported_plugins
                 .executors

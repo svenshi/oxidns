@@ -33,6 +33,7 @@ const EXPECTED_ADVANCED_FIELDS: Record<string, string[]> = {
     "upstreams[].so_mark",
     "upstreams[].bind_to_device",
   ],
+  "executor/dhcp_dns_servers": ["concurrent", "response_selection"],
   "executor/cache": [
     "dump_file",
     "dump_interval",
@@ -190,7 +191,7 @@ function collectRequiredAdvancedPaths(
 
 describe("plugin advanced field classification", () => {
   it("covers the complete plugin registry with the reviewed field paths", () => {
-    expect(pluginKindDefinitions).toHaveLength(69);
+    expect(pluginKindDefinitions).toHaveLength(70);
 
     const actual = Object.fromEntries(
       pluginKindDefinitions
