@@ -195,11 +195,6 @@ fn adopted_counts(metrics: &ForwardMetrics) -> Vec<u64> {
         .collect()
 }
 
-fn assert_adopted_matches_success(metrics: &ForwardMetrics) {
-    let adopted: u64 = adopted_counts(metrics).into_iter().sum();
-    assert_eq!(adopted, metrics.success_total.load(Ordering::Relaxed));
-}
-
 #[tokio::test]
 async fn concurrent_returns_error_when_all_upstreams_fail() {
     let metrics = test_metrics();
@@ -402,7 +397,7 @@ async fn single_success_stops_when_short_circuit_enabled() {
     assert!(matches!(step, ExecStep::Stop));
     assert!(context.response().is_some());
     assert_eq!(metrics.query_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.success_total.load(Ordering::Relaxed), 1);
+    assert_eq!(adopted_counts(&metrics), vec![1, 0]);
     assert_eq!(metrics.latency_count.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.upstreams[0].bogus_count(), 0);
 }
@@ -996,7 +991,7 @@ async fn single_discards_bogus_answer() {
     assert!(!message.contains("0.0.0.0"));
     assert!(context.response().is_none());
     assert_eq!(metrics.query_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.success_total.load(Ordering::Relaxed), 0);
+    assert_eq!(adopted_counts(&metrics), vec![0, 0]);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.upstreams[0].bogus_count(), 1);
@@ -1253,7 +1248,6 @@ async fn fastest_selection_records_adopted_upstream() {
         Rcode::NXDomain
     );
     assert_eq!(adopted_counts(&metrics), vec![1, 0]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1280,7 +1274,6 @@ async fn balanced_selection_records_adopted_positive_upstream() {
         Rcode::NoError
     );
     assert_eq!(adopted_counts(&metrics), vec![0, 1]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1307,7 +1300,6 @@ async fn balanced_selection_records_adopted_negative_upstream_after_grace() {
         Rcode::NXDomain
     );
     assert_eq!(adopted_counts(&metrics), vec![1, 0]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1334,7 +1326,6 @@ async fn prefer_positive_records_adopted_late_positive_upstream() {
         Rcode::NoError
     );
     assert_eq!(adopted_counts(&metrics), vec![0, 1]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1368,7 +1359,6 @@ async fn consensus_negative_votes_record_last_voter_as_adopted() {
         Rcode::NXDomain
     );
     assert_eq!(adopted_counts(&metrics), vec![0, 1, 0]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1400,7 +1390,6 @@ async fn incomplete_alias_selection_recorded_as_adopted() {
         1
     );
     assert_eq!(adopted_counts(&metrics), vec![1, 0]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1427,7 +1416,6 @@ async fn bogus_drops_do_not_increment_adopted() {
 
     assert_eq!(adopted_counts(&metrics), vec![0, 1]);
     assert_eq!(metrics.upstreams[0].bogus_count(), 1);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1456,7 +1444,6 @@ async fn all_bogus_upstreams_do_not_increment_adopted() {
     forwarder.execute(&mut context).await.unwrap_err();
 
     assert_eq!(adopted_counts(&metrics), vec![0, 0]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test]
@@ -1474,7 +1461,6 @@ async fn single_success_records_adopted_upstream() {
     forwarder.execute(&mut context).await.unwrap();
 
     assert_eq!(adopted_counts(&metrics), vec![1, 0]);
-    assert_adopted_matches_success(&metrics);
 }
 
 #[tokio::test]
@@ -1496,5 +1482,4 @@ async fn single_bogus_drop_does_not_increment_adopted() {
 
     assert_eq!(adopted_counts(&metrics), vec![0, 0]);
     assert_eq!(metrics.upstreams[0].success_count(), 1);
-    assert_eq!(metrics.success_total.load(Ordering::Relaxed), 0);
 }

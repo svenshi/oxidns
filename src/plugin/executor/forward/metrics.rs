@@ -68,7 +68,6 @@ impl UpstreamMetrics {
 pub(super) struct ForwardMetrics {
     pub(super) tag: String,
     pub(super) query_total: AtomicU64,
-    pub(super) success_total: AtomicU64,
     pub(super) error_total: AtomicU64,
     pub(super) timeout_total: AtomicU64,
     pub(super) incomplete_alias_selected_total: AtomicU64,
@@ -83,7 +82,6 @@ impl ForwardMetrics {
         Self {
             tag,
             query_total: AtomicU64::new(0),
-            success_total: AtomicU64::new(0),
             error_total: AtomicU64::new(0),
             timeout_total: AtomicU64::new(0),
             incomplete_alias_selected_total: AtomicU64::new(0),
@@ -104,8 +102,8 @@ impl ForwardMetrics {
     }
 
     #[inline]
-    pub(super) fn record_success(&self, start_ms: u64) {
-        self.success_total.fetch_add(1, Ordering::Relaxed);
+    pub(super) fn record_success(&self, upstream_idx: usize, start_ms: u64) {
+        self.record_upstream_adopted(upstream_idx);
         self.record_latency(start_ms);
     }
 
@@ -160,7 +158,7 @@ impl ForwardMetrics {
 
     /// Count one forward query whose selected response came from this upstream.
     #[inline]
-    pub(super) fn record_upstream_adopted(&self, idx: usize) {
+    fn record_upstream_adopted(&self, idx: usize) {
         if let Some(up) = self.upstreams.get(idx) {
             up.adopted_total.fetch_add(1, Ordering::Relaxed);
         }
@@ -192,12 +190,6 @@ impl MetricSource for ForwardMetrics {
             "Total forward executor queries.",
             &labels,
             self.query_total.load(Ordering::Relaxed),
-        ));
-        sink.emit(MetricSample::counter(
-            "forward_success_total",
-            "Total forward queries that selected a DNS response.",
-            &labels,
-            self.success_total.load(Ordering::Relaxed),
         ));
         sink.emit(MetricSample::counter(
             "forward_error_total",
@@ -236,11 +228,14 @@ impl MetricSource for ForwardMetrics {
             self.latency_sum_ms.load(Ordering::Relaxed),
         ));
 
+        let mut success_total = 0u64;
         for up in &self.upstreams {
             let labels = [
                 MetricLabel::new("plugin_tag", self.tag.as_str()),
                 MetricLabel::new("upstream", up.name.as_str()),
             ];
+            let adopted_total = up.adopted_total.load(Ordering::Relaxed);
+            success_total += adopted_total;
             sink.emit(MetricSample::counter(
                 "forward_upstream_query_total",
                 "Total queries attempted against this upstream.",
@@ -269,7 +264,7 @@ impl MetricSource for ForwardMetrics {
                 "forward_upstream_adopted_total",
                 "Total forward queries whose response from this upstream was selected as the answer returned by the forward plugin.",
                 &labels,
-                up.adopted_total.load(Ordering::Relaxed),
+                adopted_total,
             ));
             sink.emit(MetricSample::counter(
                 "forward_upstream_bogus_total",
@@ -290,6 +285,12 @@ impl MetricSource for ForwardMetrics {
                 up.latency_sum_ms.load(Ordering::Relaxed),
             ));
         }
+        sink.emit(MetricSample::counter(
+            "forward_success_total",
+            "Total forward queries that selected a DNS response.",
+            &labels,
+            success_total,
+        ));
     }
 }
 
@@ -375,5 +376,13 @@ mod tests {
             .map(|(_, upstream, value)| (upstream.as_deref(), *value))
             .collect();
         assert_eq!(got, vec![(Some("u0"), 2), (Some("u1"), 1)]);
+
+        let success_total: Vec<_> = sink
+            .samples
+            .iter()
+            .filter(|(name, _, _)| name == "forward_success_total")
+            .map(|(_, _, value)| *value)
+            .collect();
+        assert_eq!(success_total, vec![3]);
     }
 }

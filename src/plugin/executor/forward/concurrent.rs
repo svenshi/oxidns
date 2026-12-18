@@ -68,9 +68,9 @@ impl Executor for ConcurrentForwarder {
             if selected.disposition == Some(ResponseDisposition::IncompleteAlias) {
                 self.metrics.record_incomplete_alias_selected();
             }
-            self.metrics.record_upstream_adopted(selected.upstream_idx);
+            let upstream_idx = selected.upstream_idx;
             context.set_response(selected.message);
-            self.metrics.record_success(start_ms);
+            self.metrics.record_success(upstream_idx, start_ms);
             return Ok(self.completion_step());
         }
 
