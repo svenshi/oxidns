@@ -996,7 +996,7 @@ async fn single_discards_bogus_answer() {
     assert_eq!(metrics.query_total.load(Ordering::Relaxed), 1);
     assert_eq!(adopted_counts(&metrics), vec![0, 0]);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
-    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.bogus_answer_count(), 1);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
     assert_eq!(metrics.latency_count.load(Ordering::Relaxed), 1);
 }
@@ -1050,7 +1050,7 @@ async fn balanced_skips_bogus_answer_and_selects_real_one() {
         response.answer_ips(),
         vec![IpAddr::from(Ipv4Addr::new(192, 0, 2, 1))]
     );
-    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.bogus_answer_count(), 1);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
     assert_eq!(metrics.upstream_bogus_count(1), 0);
 }
@@ -1081,7 +1081,7 @@ async fn bogus_drops_are_counted_when_selection_is_cancelled() {
     }
     drop(request);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
-    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.bogus_answer_count(), 1);
     assert_eq!(adopted_counts(&metrics), vec![0, 0]);
 }
 
@@ -1116,7 +1116,7 @@ async fn fastest_skips_bogus_answer() {
         response.answer_ips(),
         vec![IpAddr::from(Ipv4Addr::new(192, 0, 2, 1))]
     );
-    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.bogus_answer_count(), 1);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
     assert_eq!(metrics.upstream_bogus_count(1), 0);
 }
@@ -1149,7 +1149,7 @@ async fn consensus_does_not_count_bogus_answer_as_positive() {
 
     assert!(matches!(step, ExecStep::Next));
     assert_eq!(response.rcode(), Rcode::NXDomain);
-    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.bogus_answer_count(), 1);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
     assert_eq!(metrics.upstream_bogus_count(1), 0);
 }
@@ -1184,7 +1184,7 @@ async fn all_bogus_upstreams_fail_with_dropped_count() {
     assert!(!message.contains("example.com"));
     assert!(!message.contains("0.0.0.0"));
     assert!(context.response().is_none());
-    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 2);
+    assert_eq!(metrics.bogus_answer_count(), 2);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
     assert_eq!(metrics.upstream_bogus_count(1), 1);
@@ -1222,7 +1222,7 @@ async fn mixed_bogus_and_transport_error_reports_both() {
     assert!(!message.contains("example.com"));
     assert!(!message.contains("0.0.0.0"));
     assert!(context.response().is_none());
-    assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.bogus_answer_count(), 1);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
     assert_eq!(metrics.upstream_bogus_count(1), 0);

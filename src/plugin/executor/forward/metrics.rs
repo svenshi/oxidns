@@ -56,7 +56,6 @@ pub(super) struct ForwardMetrics {
     pub(super) error_total: AtomicU64,
     pub(super) timeout_total: AtomicU64,
     pub(super) incomplete_alias_selected_total: AtomicU64,
-    pub(super) bogus_answer_total: AtomicU64,
     pub(super) latency_count: AtomicU64,
     latency_sum_ms: AtomicU64,
     upstreams: Vec<UpstreamMetrics>,
@@ -70,7 +69,6 @@ impl ForwardMetrics {
             error_total: AtomicU64::new(0),
             timeout_total: AtomicU64::new(0),
             incomplete_alias_selected_total: AtomicU64::new(0),
-            bogus_answer_total: AtomicU64::new(0),
             latency_count: AtomicU64::new(0),
             latency_sum_ms: AtomicU64::new(0),
             upstreams: upstream_names
@@ -152,7 +150,6 @@ impl ForwardMetrics {
     /// Count one upstream response discarded by `bogus_answer_ips`.
     #[inline]
     pub(super) fn record_bogus_answer(&self, idx: usize) {
-        self.bogus_answer_total.fetch_add(1, Ordering::Relaxed);
         if let Some(up) = self.upstreams.get(idx) {
             up.bogus_total.fetch_add(1, Ordering::Relaxed);
         }
@@ -180,6 +177,14 @@ impl ForwardMetrics {
             .get(idx)
             .map(|up| up.bogus_total.load(Ordering::Relaxed))
             .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn bogus_answer_count(&self) -> u64 {
+        self.upstreams
+            .iter()
+            .map(|up| up.bogus_total.load(Ordering::Relaxed))
+            .sum()
     }
 }
 
@@ -219,12 +224,6 @@ impl MetricSource for ForwardMetrics {
             self.incomplete_alias_selected_total.load(Ordering::Relaxed),
         ));
         sink.emit(MetricSample::counter(
-            "forward_bogus_answer_total",
-            "Total upstream responses discarded because an answer address matched bogus_answer_ips.",
-            &labels,
-            self.bogus_answer_total.load(Ordering::Relaxed),
-        ));
-        sink.emit(MetricSample::counter(
             "forward_latency_count",
             "Total forward queries included in latency statistics.",
             &labels,
@@ -238,6 +237,7 @@ impl MetricSource for ForwardMetrics {
         ));
 
         let mut success_total = 0u64;
+        let mut bogus_answer_total = 0u64;
         for up in &self.upstreams {
             let labels = [
                 MetricLabel::new("plugin_tag", self.tag.as_str()),
@@ -245,6 +245,8 @@ impl MetricSource for ForwardMetrics {
             ];
             let adopted_total = up.adopted_total.load(Ordering::Relaxed);
             success_total += adopted_total;
+            let bogus_total = up.bogus_total.load(Ordering::Relaxed);
+            bogus_answer_total += bogus_total;
             sink.emit(MetricSample::counter(
                 "forward_upstream_query_total",
                 "Total queries attempted against this upstream.",
@@ -279,7 +281,7 @@ impl MetricSource for ForwardMetrics {
                 "forward_upstream_bogus_total",
                 "Total responses from this upstream discarded because an answer address matched bogus_answer_ips.",
                 &labels,
-                up.bogus_total.load(Ordering::Relaxed),
+                bogus_total,
             ));
             sink.emit(MetricSample::counter(
                 "forward_upstream_latency_count",
@@ -294,6 +296,12 @@ impl MetricSource for ForwardMetrics {
                 up.latency_sum_ms.load(Ordering::Relaxed),
             ));
         }
+        sink.emit(MetricSample::counter(
+            "forward_bogus_answer_total",
+            "Total upstream responses discarded because an answer address matched bogus_answer_ips.",
+            &labels,
+            bogus_answer_total,
+        ));
         sink.emit(MetricSample::counter(
             "forward_success_total",
             "Total forward queries that selected a DNS response.",
@@ -371,6 +379,14 @@ mod tests {
             .map(|(_, upstream, value)| (upstream.as_deref(), *value))
             .collect();
         assert_eq!(got, vec![(Some("u0"), 2), (Some("u1"), 1)]);
+
+        let bogus_answer_total: Vec<_> = sink
+            .samples
+            .iter()
+            .filter(|(name, _, _)| name == "forward_bogus_answer_total")
+            .map(|(_, _, value)| *value)
+            .collect();
+        assert_eq!(bogus_answer_total, vec![3]);
     }
 
     fn connection_with_tag(addr: &str, tag: Option<&str>) -> ConnectionInfo {
