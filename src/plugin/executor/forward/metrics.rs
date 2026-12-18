@@ -306,14 +306,22 @@ impl MetricSource for ForwardMetrics {
 /// Resolve a stable, collision-free label value for each upstream.
 ///
 /// Uses the upstream tag when configured, otherwise its configured address. Any
-/// duplicate identity is disambiguated with a `#<index>` suffix so emitted
-/// time series never share an identical label set.
+/// duplicate identity is disambiguated with a `#<index>` suffix, incrementing
+/// the suffix past any value already emitted so metric label sets never
+/// collide.
 pub(super) fn upstream_metric_names(infos: &[&ConnectionInfo]) -> Vec<String> {
     let mut names = Vec::with_capacity(infos.len());
     for (idx, info) in infos.iter().enumerate() {
         let base = info.tag.clone().unwrap_or_else(|| info.raw_addr.clone());
-        let name = if names.iter().any(|existing| existing == &base) {
-            format!("{}#{}", base, idx)
+        let name = if names.contains(&base) {
+            let mut suffix = idx;
+            loop {
+                let candidate = format!("{base}#{suffix}");
+                if !names.contains(&candidate) {
+                    break candidate;
+                }
+                suffix += 1;
+            }
         } else {
             base
         };
@@ -363,6 +371,36 @@ mod tests {
             .map(|(_, upstream, value)| (upstream.as_deref(), *value))
             .collect();
         assert_eq!(got, vec![(Some("u0"), 2), (Some("u1"), 1)]);
+    }
+
+    fn connection_with_tag(addr: &str, tag: Option<&str>) -> ConnectionInfo {
+        let mut info = ConnectionInfo::with_addr(addr).expect("mock upstream addr must be valid");
+        info.tag = tag.map(ToString::to_string);
+        info
+    }
+
+    #[test]
+    fn upstream_metric_names_skip_suffixes_already_used_by_other_upstreams() {
+        let first = connection_with_tag("1.1.1.1", Some("dns#2"));
+        let second = connection_with_tag("1.1.1.2", Some("dns"));
+        let third = connection_with_tag("1.1.1.3", Some("dns"));
+
+        assert_eq!(
+            upstream_metric_names(&[&first, &second, &third]),
+            vec!["dns#2", "dns", "dns#3"]
+        );
+    }
+
+    #[test]
+    fn upstream_metric_names_disambiguate_duplicates_without_collisions() {
+        let first = connection_with_tag("1.1.1.1", Some("dns"));
+        let second = connection_with_tag("1.1.1.2", Some("dns#1"));
+        let third = connection_with_tag("1.1.1.3", Some("dns"));
+
+        assert_eq!(
+            upstream_metric_names(&[&first, &second, &third]),
+            vec!["dns", "dns#1", "dns#2"]
+        );
     }
 
     #[test]
