@@ -14,7 +14,7 @@ use crate::infra::observability::metrics::{MetricLabel, MetricSample, MetricSink
 /// its resolved address; both are startup-fixed and bounded by the config, so
 /// this stays within the generic metrics layer's low-cardinality contract.
 #[derive(Debug)]
-pub(super) struct UpstreamMetrics {
+struct UpstreamMetrics {
     name: String,
     query_total: AtomicU64,
     success_total: AtomicU64,
@@ -47,21 +47,6 @@ impl UpstreamMetrics {
         self.latency_count.fetch_add(1, Ordering::Relaxed);
         self.latency_sum_ms.fetch_add(elapsed, Ordering::Relaxed);
     }
-
-    #[cfg(test)]
-    pub(super) fn success_count(&self) -> u64 {
-        self.success_total.load(Ordering::Relaxed)
-    }
-
-    #[cfg(test)]
-    pub(super) fn adopted_count(&self) -> u64 {
-        self.adopted_total.load(Ordering::Relaxed)
-    }
-
-    #[cfg(test)]
-    pub(super) fn bogus_count(&self) -> u64 {
-        self.bogus_total.load(Ordering::Relaxed)
-    }
 }
 
 #[derive(Debug)]
@@ -74,7 +59,7 @@ pub(super) struct ForwardMetrics {
     pub(super) bogus_answer_total: AtomicU64,
     pub(super) latency_count: AtomicU64,
     latency_sum_ms: AtomicU64,
-    pub(super) upstreams: Vec<UpstreamMetrics>,
+    upstreams: Vec<UpstreamMetrics>,
 }
 
 impl ForwardMetrics {
@@ -171,6 +156,30 @@ impl ForwardMetrics {
         if let Some(up) = self.upstreams.get(idx) {
             up.bogus_total.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn upstream_adopted_counts(&self) -> Vec<u64> {
+        self.upstreams
+            .iter()
+            .map(|up| up.adopted_total.load(Ordering::Relaxed))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn upstream_success_count(&self, idx: usize) -> u64 {
+        self.upstreams
+            .get(idx)
+            .map(|up| up.success_total.load(Ordering::Relaxed))
+            .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn upstream_bogus_count(&self, idx: usize) -> u64 {
+        self.upstreams
+            .get(idx)
+            .map(|up| up.bogus_total.load(Ordering::Relaxed))
+            .unwrap_or(0)
     }
 }
 
