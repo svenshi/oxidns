@@ -275,6 +275,8 @@ export const enUSWebui = {
     collapse: "Restore detail width",
     expandLabel: "Expand",
     collapseLabel: "Restore",
+    expandHeader: "Expand header",
+    collapseHeader: "Collapse header",
     closeDetail: "Close detail",
   },
   pluginDelete: {
