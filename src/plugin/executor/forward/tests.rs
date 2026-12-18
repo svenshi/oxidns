@@ -216,6 +216,7 @@ async fn concurrent_returns_error_when_all_upstreams_fail() {
     );
     assert!(context.response().is_none());
     assert_eq!(metrics.query_total.load(Ordering::Relaxed), 1);
+    assert_eq!(adopted_counts(&metrics), vec![0, 0]);
     assert_eq!(metrics.error_total.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.latency_count.load(Ordering::Relaxed), 1);
 }
@@ -471,6 +472,10 @@ async fn concurrent_selection_records_selected_incomplete_alias() {
             .load(Ordering::Relaxed),
         1
     );
+    let adopted = adopted_counts(&metrics);
+    assert_eq!(adopted.len(), 2);
+    assert_eq!(adopted.iter().sum::<u64>(), 1);
+    assert!(adopted.iter().all(|&count| count <= 1));
 }
 
 #[tokio::test]
@@ -548,6 +553,7 @@ async fn concurrent_prefers_noerror_over_early_servfail() {
 
 #[tokio::test(start_paused = true)]
 async fn concurrent_returns_last_non_preferred_rcode_when_no_preferred_response() {
+    let metrics = test_metrics();
     let forwarder = ConcurrentForwarder {
         tag: "forward-test".to_string(),
         active_concurrent: 2,
@@ -561,7 +567,7 @@ async fn concurrent_returns_last_non_preferred_rcode_when_no_preferred_response(
         short_circuit: false,
         response_selection: ResponseSelectionMode::default(),
         bogus: BogusAnswerFilter::default(),
-        metrics: test_metrics(),
+        metrics: metrics.clone(),
     };
 
     let mut context = make_context();
@@ -571,6 +577,7 @@ async fn concurrent_returns_last_non_preferred_rcode_when_no_preferred_response(
         context.response().expect("response must exist").rcode(),
         Rcode::Refused
     );
+    assert_eq!(adopted_counts(&metrics), vec![0, 1]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1075,6 +1082,7 @@ async fn bogus_drops_are_counted_when_selection_is_cancelled() {
     drop(request);
     assert_eq!(metrics.upstream_bogus_count(0), 1);
     assert_eq!(metrics.bogus_answer_total.load(Ordering::Relaxed), 1);
+    assert_eq!(adopted_counts(&metrics), vec![0, 0]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -315,6 +315,10 @@ Per-upstream series are also exported with an `upstream` label (the upstream tag
 
 `forward_upstream_adopted_total` counts how many times this upstream's response was selected by the forward plugin as the answer returned for a query: selected incomplete CNAME alias responses count, while failed queries, bogus-dropped responses, and unselected upstreams do not; single-upstream configurations also increment it. Use `forward_query_total` as the denominator for the overall adoption rate, or `forward_success_total` (or the sum of `forward_upstream_adopted_total` across upstreams) for the share of selected answers (which sums to 100%).
 
+`forward_success_total` and `forward_upstream_adopted_total` only count the response source **selected by the forward plugin itself**, not necessarily the final payload received by the client: when `short_circuit` is disabled, downstream executors may still modify or replace the response, and these metrics do not track downstream rewrites.
+
+In `consensus` mode, positive responses still win on first arrival and negative responses are counted separately by `NXDomain` / `NODATA` class; an upstream participating in negative consensus is counted as adopted only when its response is ultimately selected. Such an upstream may therefore have a lower adoption rate while still providing valuable negative confirmation and risk reduction; do not prune it based on adoption rate alone.
+
 ### Typical Uses
 
 - Standard forwarding

@@ -362,6 +362,10 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 
 `forward_upstream_adopted_total` 统计该上游的应答被 forward 插件选中作为本次查询返回结果的次数：被选中的不完整 CNAME 别名应答同样计入，失败查询、全部 bogus 丢弃和未选中的上游不计入；单上游配置同样计入。以 `forward_query_total` 为分母得到整体采用率，以 `forward_success_total` 或所有上游 `forward_upstream_adopted_total` 之和为分母得到胜出份额（合计 100%）。
 
+`forward_success_total` 与 `forward_upstream_adopted_total` 只统计 **forward 插件自身选中** 的应答来源，不代表客户端最终收到的应答内容：关闭 `short_circuit` 时，后续 executor 仍可能修改或替换该应答，本指标不追踪下游改写。
+
+`consensus` 模式下，正向应答仍由首个到达者胜出，负向应答按 `NXDomain` / `NODATA` 类别计票；参与负向共识的上游只有在最终被选中时才计入 adopted，因此其采用率可能较低，但它提供的额外负向确认与风险降低仍然具有重要贡献，不能仅凭采用率裁掉这类上游。
+
 ### 常见用途
 
 - 标准转发。
