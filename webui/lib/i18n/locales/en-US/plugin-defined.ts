@@ -42,6 +42,18 @@ export const enUSPluginDefined = {
           description: "Specify the UDP listening address.",
           example: "0.0.0.0:53",
         },
+        workers: {
+          label: "Concurrent workers",
+          description:
+            "Number of concurrent SO_REUSEPORT UDP receive loops; defaults to available_parallelism().clamp(1, 8) on Linux and 1 on other platforms or ephemeral port :0.",
+          example: "4",
+        },
+        socket_buffer_size: {
+          label: "Socket buffer size",
+          description:
+            "Receive and send buffer size of each worker socket, such as 128kb, 256KiB or 1mb; defaults to 128 KiB, at most 4 MiB. Usually does not need to be set.",
+          example: "256kb",
+        },
       },
       metrics: {
         labels: {
