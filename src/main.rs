@@ -9,6 +9,14 @@
 use oxidns::cli;
 use oxidns::infra::error::Result;
 
+#[cfg(all(
+    not(target_env = "msvc"),
+    target_pointer_width = "64",
+    not(feature = "hotpath-alloc")
+))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> Result<()> {
     #[cfg(windows)]
     if oxidns::infra::service::try_dispatch_windows_service()? {

@@ -27,6 +27,24 @@ pub fn unix_timestamp() -> u64 {
     AppClock::now_timestamp()
 }
 
+/// Ask the global allocator to return freed heap pages to the OS right away.
+///
+/// Called after a manual cache flush. Periodic cleanup relies on the
+/// allocator's own purging instead.
+#[inline]
+pub fn reclaim_memory() {
+    #[cfg(all(
+        not(target_env = "msvc"),
+        target_pointer_width = "64",
+        not(feature = "hotpath-alloc")
+    ))]
+    // SAFETY: `mi_collect(true)` is thread-safe; it collects the calling
+    // thread's heap and purges freed arena pages back to the operating system.
+    unsafe {
+        libmimalloc_sys::mi_collect(true);
+    }
+}
+
 /// Resolve the system timezone, including OpenWrt's POSIX `/etc/TZ` file.
 ///
 /// An explicit `TZ` environment variable and the platform's native timezone
