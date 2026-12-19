@@ -20,6 +20,7 @@ use tracing::{Level, debug, event_enabled, warn};
 
 use self::key::{CacheKey, build_cache_key as build_cache_key_internal};
 use self::persistence::{dump_cache_to_file, load_cache_from_file};
+use self::single_flight::{ColdFlight, ColdFlights};
 use crate::config::types::PluginConfig;
 use crate::core::context::DnsContext;
 use crate::core::response::{ResponseDisposition, classify_response};
@@ -46,6 +47,7 @@ use crate::{continue_next, plugin_factory};
 mod api;
 mod key;
 mod persistence;
+mod single_flight;
 
 // Default cache size.
 const DEFAULT_CACHE_SIZE: usize = 1024;
@@ -86,6 +88,7 @@ const EVICTION_SAMPLE_SIZE: usize = 4096;
 const FULL_TRIM_CACHE_SIZE_LIMIT: usize = 100_000;
 const LARGE_CACHE_EVICTION_MAX_BATCH: usize = 65_536;
 const DEFAULT_LAZY_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
+const COLD_INFLIGHT_WAIT_TIMEOUT: Duration = DEFAULT_LAZY_REFRESH_TIMEOUT;
 
 #[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize)]
@@ -188,6 +191,12 @@ enum CacheHitKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CacheMissKind {
+    Miss,
+    Expired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CacheSkipReason {
     NoTtl,
     IncompleteAnswer,
@@ -204,6 +213,7 @@ enum CacheTtlDecision {
 struct CacheLookup {
     key: CacheKey,
     hit_kind: Option<CacheHitKind>,
+    miss_kind: Option<CacheMissKind>,
     refresh_entry: Option<CacheEntryIdentity>,
 }
 
@@ -467,6 +477,9 @@ pub struct Cache {
 
     /// Deduplicates background refreshes for stale lazy cache hits.
     lazy_refresh_inflight: Arc<Mutex<AHashSet<CacheKey>>>,
+
+    /// Coalesces concurrent cold-start cache misses for the same key.
+    cold_flights: ColdFlights,
 
     /// Next timestamp when an inline write-side maintenance pass may run.
     next_inline_maintenance_ms: AtomicU64,
@@ -840,8 +853,19 @@ impl Cache {
     }
 
     #[inline]
-    #[hotpath::measure]
+    #[cfg_attr(not(test), allow(dead_code))]
     fn try_cache_hit(&self, context: &mut DnsContext, cache_map: &CacheMap) -> Option<CacheLookup> {
+        self.try_cache_hit_with_metrics(context, cache_map, true)
+    }
+
+    #[inline]
+    #[hotpath::measure]
+    fn try_cache_hit_with_metrics(
+        &self,
+        context: &mut DnsContext,
+        cache_map: &CacheMap,
+        record_miss_immediately: bool,
+    ) -> Option<CacheLookup> {
         let key = Self::build_cache_key(context, self.ecs_in_key)?;
         self.metrics.lookup_total.fetch_add(1, Ordering::Relaxed);
 
@@ -901,6 +925,7 @@ impl Cache {
                     return Some(CacheLookup {
                         key,
                         hit_kind: Some(CacheHitKind::Fresh),
+                        miss_kind: None,
                         refresh_entry: None,
                     });
                 } else if self.config.lazy_cache_ttl.is_some() && now < item.expire_at_ms {
@@ -929,12 +954,15 @@ impl Cache {
                     return Some(CacheLookup {
                         key,
                         hit_kind: Some(CacheHitKind::Stale),
+                        miss_kind: None,
                         refresh_entry: Some(refresh_entry),
                     });
                 }
             }
             Some(TtlCacheLookup::Expired) => {
-                self.metrics.expired_total.fetch_add(1, Ordering::Relaxed);
+                if record_miss_immediately {
+                    self.metrics.expired_total.fetch_add(1, Ordering::Relaxed);
+                }
                 debug!(
                     "cache expired: domain={}, type={:?}, class={:?}, do={}, cd={}, ecs={}",
                     key.domain,
@@ -947,14 +975,17 @@ impl Cache {
                 return Some(CacheLookup {
                     key,
                     hit_kind: None,
+                    miss_kind: Some(CacheMissKind::Expired),
                     refresh_entry: None,
                 });
             }
             None => {}
         }
 
-        if cache_map.remove_if_expired(&key, now) {
-            self.metrics.expired_total.fetch_add(1, Ordering::Relaxed);
+        let miss_kind = if cache_map.remove_if_expired(&key, now) {
+            if record_miss_immediately {
+                self.metrics.expired_total.fetch_add(1, Ordering::Relaxed);
+            }
             debug!(
                 "cache expired: domain={}, type={:?}, class={:?}, do={}, cd={}, ecs={}",
                 key.domain,
@@ -964,8 +995,11 @@ impl Cache {
                 key.cd_bit,
                 key.ecs_scope.is_some()
             );
+            CacheMissKind::Expired
         } else {
-            self.metrics.miss_total.fetch_add(1, Ordering::Relaxed);
+            if record_miss_immediately {
+                self.metrics.miss_total.fetch_add(1, Ordering::Relaxed);
+            }
             debug!(
                 "cache miss: domain={}, type={:?}, class={:?}, do={}, cd={}, ecs={}",
                 key.domain,
@@ -975,13 +1009,28 @@ impl Cache {
                 key.cd_bit,
                 key.ecs_scope.is_some()
             );
-        }
+            CacheMissKind::Miss
+        };
 
         Some(CacheLookup {
             key,
             hit_kind: None,
+            miss_kind: Some(miss_kind),
             refresh_entry: None,
         })
+    }
+
+    #[inline]
+    fn record_miss_metric(&self, miss_kind: Option<CacheMissKind>) {
+        match miss_kind {
+            Some(CacheMissKind::Expired) => {
+                self.metrics.expired_total.fetch_add(1, Ordering::Relaxed);
+            }
+            Some(CacheMissKind::Miss) => {
+                self.metrics.miss_total.fetch_add(1, Ordering::Relaxed);
+            }
+            None => {}
+        }
     }
 
     #[inline]
@@ -1114,6 +1163,33 @@ impl Cache {
         self.updated_keys.fetch_add(1, Ordering::Relaxed);
         self.metrics.insert_total.fetch_add(1, Ordering::Relaxed);
         self.maybe_prune_after_insert(cache_map, now);
+    }
+
+    fn try_cache_hit_after_inflight(
+        &self,
+        context: &mut DnsContext,
+        cache_map: &CacheMap,
+        key: &CacheKey,
+    ) -> bool {
+        let now = AppClock::elapsed_millis();
+        let touch_interval_ms = self.current_touch_interval_ms(cache_map, now);
+        let Some(TtlCacheLookup::Hit(item)) =
+            cache_map.get_retained_cloned_status(key, now, touch_interval_ms)
+        else {
+            return false;
+        };
+        if now >= item.value.fresh_until_ms {
+            return false;
+        }
+        self.metrics.fresh_hit_total.fetch_add(1, Ordering::Relaxed);
+        let remaining_ttl = item
+            .value
+            .fresh_until_ms
+            .saturating_sub(now)
+            .saturating_div(1000) as u32;
+        let resp = Self::restore_cached_message(&item.value, context.request.id(), remaining_ttl);
+        context.set_response(resp);
+        true
     }
 
     fn try_start_lazy_refresh(
@@ -1400,7 +1476,7 @@ impl Executor for Cache {
             return continue_next!(next, context);
         };
 
-        let cache_lookup = self.try_cache_hit(context, cache_map);
+        let cache_lookup = self.try_cache_hit_with_metrics(context, cache_map, next.is_none());
         let cache_hit = cache_lookup
             .as_ref()
             .and_then(|lookup| lookup.hit_kind)
@@ -1427,6 +1503,41 @@ impl Executor for Cache {
         // rewrite cache in post stage. This avoids TTL drift on repeated hits.
         if cache_hit {
             return continue_next!(next, context);
+        }
+
+        let mut leader = None;
+        if next.is_some()
+            && let Some(lookup) = cache_lookup.as_ref()
+            && lookup.hit_kind.is_none()
+        {
+            let owner = std::ptr::from_ref::<DnsContext>(context).addr();
+            match self.cold_flights.acquire(&lookup.key, owner) {
+                ColdFlight::Leader(guard) => leader = Some(guard),
+                ColdFlight::Follower(ticket) => {
+                    // Boxed so the rarely used wait state does not enlarge
+                    // the request future that every lookup allocates.
+                    let shared =
+                        Box::pin(ticket.wait(&lookup.key, COLD_INFLIGHT_WAIT_TIMEOUT)).await;
+                    let served = self.try_cache_hit_after_inflight(context, cache_map, &lookup.key)
+                        || shared.is_some_and(|shared| {
+                            // The leader's response was not cacheable: reuse
+                            // it rather than repeating the same lookup.
+                            self.record_miss_metric(lookup.miss_kind);
+                            let mut response = Message::clone(&shared);
+                            response.set_id(context.request.id());
+                            context.set_response(response);
+                            true
+                        });
+                    if served {
+                        if self.should_short_circuit(true) {
+                            return Ok(ExecStep::Stop);
+                        }
+                        return continue_next!(next, context);
+                    }
+                }
+                ColdFlight::Bypass => {}
+            }
+            self.record_miss_metric(lookup.miss_kind);
         }
 
         let next_step = continue_next!(next, context)?;
@@ -1456,9 +1567,13 @@ impl Executor for Cache {
                 }
                 CacheTtlDecision::Skip(reason) => {
                     self.metrics.record_skip(reason);
+                    if let Some(leader) = leader.as_ref() {
+                        leader.share(&key, response);
+                    }
                 }
             }
         }
+        drop(leader);
         Ok(next_step)
     }
 }
@@ -1731,6 +1846,7 @@ impl PluginFactory for CacheFactory {
 impl CacheFactory {
     fn build_cache(&self, tag: String, cache_config: CacheConfig) -> Result<UninitializedPlugin> {
         let metrics = Arc::new(CacheMetrics::new(tag.clone()));
+        let cold_flights = ColdFlights::new(cache_config.size.unwrap_or(DEFAULT_CACHE_SIZE));
         Ok(UninitializedPlugin::Executor(Box::new(Cache {
             cache_map: OnceCell::new(),
             tag,
@@ -1752,6 +1868,7 @@ impl CacheFactory {
             persistence_writable: false,
             cleanup_task_handle: Mutex::new(None),
             lazy_refresh_inflight: Arc::new(Mutex::new(AHashSet::new())),
+            cold_flights,
             next_inline_maintenance_ms: AtomicU64::new(0),
             touch_interval_ms: AtomicU64::new(0),
             next_touch_interval_refresh_ms: AtomicU64::new(0),
@@ -1915,6 +2032,7 @@ mod tests {
             persistence_writable: false,
             cleanup_task_handle: Mutex::new(None),
             lazy_refresh_inflight: Arc::new(Mutex::new(AHashSet::new())),
+            cold_flights: ColdFlights::new(cache_size),
             next_inline_maintenance_ms: AtomicU64::new(0),
             touch_interval_ms: AtomicU64::new(0),
             next_touch_interval_refresh_ms: AtomicU64::new(0),
@@ -3757,5 +3875,302 @@ mod tests {
                 blocker.await.unwrap();
             });
         }
+    }
+
+    #[tokio::test]
+    async fn cold_start_single_flight_coalesces_concurrent_misses() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.short_circuit = Some(true);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+        let cache = Arc::new(cache);
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+
+        #[derive(Debug)]
+        struct BarrierUpstream {
+            calls: Arc<AtomicUsize>,
+            release: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl Plugin for BarrierUpstream {
+            fn tag(&self) -> &str {
+                "barrier_upstream"
+            }
+        }
+
+        #[async_trait]
+        impl Executor for BarrierUpstream {
+            async fn execute(&self, context: &mut DnsContext) -> Result<ExecStep> {
+                self.calls.fetch_add(1, AtomicOrdering::SeqCst);
+                self.release.notified().await;
+                let mut resp = cacheable_response_for_domain("coalesce.example.", 60);
+                resp.set_id(context.request.id());
+                context.set_response(resp);
+                Ok(ExecStep::Stop)
+            }
+        }
+
+        let program = ChainProgram::single_with_next_executor_for_test(Arc::new(BarrierUpstream {
+            calls: calls.clone(),
+            release: release.clone(),
+        }));
+        let next = ExecutorNext::from_program_for_test(program, 0);
+
+        let mut handles = Vec::new();
+        for id in 0..32u16 {
+            let cache = cache.clone();
+            let next = next.clone();
+            handles.push(tokio::spawn(async move {
+                let mut req = make_request_with_query("coalesce.example.", false, false);
+                req.set_id(100 + id);
+                let mut ctx = make_context(req);
+                cache
+                    .execute_with_next(&mut ctx, Some(next))
+                    .await
+                    .expect("query should succeed");
+                let resp = ctx.response().expect("response must be populated");
+                assert_eq!(resp.id(), 100 + id);
+                assert_eq!(resp.answers().len(), 1);
+            }));
+        }
+
+        wait_until("leader should reach upstream", || {
+            calls.load(AtomicOrdering::SeqCst) == 1
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
+
+        release.notify_waiters();
+        for handle in handles {
+            tokio::time::timeout(Duration::from_secs(2), handle)
+                .await
+                .expect("follower must not deadlock")
+                .unwrap();
+        }
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
+        assert!(cache.cold_flights.is_idle());
+        assert_eq!(cache.metrics.lookup_total.load(AtomicOrdering::Relaxed), 32);
+        assert_eq!(cache.metrics.miss_total.load(AtomicOrdering::Relaxed), 1);
+        assert_eq!(
+            cache.metrics.fresh_hit_total.load(AtomicOrdering::Relaxed),
+            31
+        );
+        assert_eq!(cache.metrics.insert_total.load(AtomicOrdering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn cold_start_single_flight_shares_uncacheable_leader_response() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.short_circuit = Some(true);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+        let cache = Arc::new(cache);
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+
+        #[derive(Debug)]
+        struct ServfailUpstream {
+            calls: Arc<AtomicUsize>,
+            release: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl Plugin for ServfailUpstream {
+            fn tag(&self) -> &str {
+                "servfail_upstream"
+            }
+        }
+
+        #[async_trait]
+        impl Executor for ServfailUpstream {
+            async fn execute(&self, context: &mut DnsContext) -> Result<ExecStep> {
+                self.calls.fetch_add(1, AtomicOrdering::SeqCst);
+                self.release.notified().await;
+                let mut resp = Message::new();
+                resp.set_id(context.request.id());
+                resp.set_rcode(Rcode::ServFail);
+                context.set_response(resp);
+                Ok(ExecStep::Stop)
+            }
+        }
+
+        let program =
+            ChainProgram::single_with_next_executor_for_test(Arc::new(ServfailUpstream {
+                calls: calls.clone(),
+                release: release.clone(),
+            }));
+        let next = ExecutorNext::from_program_for_test(program, 0);
+
+        let mut handles = Vec::new();
+        for id in 0..16u16 {
+            let cache = cache.clone();
+            let next = next.clone();
+            handles.push(tokio::spawn(async move {
+                let mut req = make_request_with_query("servfail.example.", false, false);
+                req.set_id(500 + id);
+                let mut ctx = make_context(req);
+                cache
+                    .execute_with_next(&mut ctx, Some(next))
+                    .await
+                    .expect("query should complete");
+                let resp = ctx.response().expect("response must be populated");
+                assert_eq!(resp.id(), 500 + id);
+                assert_eq!(resp.rcode(), Rcode::ServFail);
+            }));
+        }
+
+        wait_until("leader should reach upstream", || {
+            calls.load(AtomicOrdering::SeqCst) == 1
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        release.notify_waiters();
+        for handle in handles {
+            tokio::time::timeout(Duration::from_secs(2), handle)
+                .await
+                .expect("followers must reuse the leader response")
+                .unwrap();
+        }
+        // One upstream lookup for all 16 requests even though SERVFAIL is not
+        // cached.
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
+        assert!(cache.cold_flights.is_idle());
+        assert_eq!(cache.metrics.lookup_total.load(AtomicOrdering::Relaxed), 16);
+        assert_eq!(cache.metrics.miss_total.load(AtomicOrdering::Relaxed), 16);
+        assert_eq!(cache.metrics.insert_total.load(AtomicOrdering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn cold_start_single_flight_wakes_followers_on_leader_error() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.short_circuit = Some(true);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+        let cache = Arc::new(cache);
+
+        let program =
+            ChainProgram::single_with_next_executor_for_test(Arc::new(FailingRefreshExecutor));
+        let next = ExecutorNext::from_program_for_test(program, 0);
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let cache = cache.clone();
+            let next = next.clone();
+            handles.push(tokio::spawn(async move {
+                let mut ctx = make_context(make_request_with_query("fail.example.", false, false));
+                cache.execute_with_next(&mut ctx, Some(next)).await
+            }));
+        }
+        for handle in handles {
+            let res = tokio::time::timeout(Duration::from_secs(2), handle)
+                .await
+                .expect("follower must wake after leader error")
+                .unwrap();
+            assert!(res.is_err());
+        }
+        assert!(cache.cold_flights.is_idle());
+        assert_eq!(cache.metrics.lookup_total.load(AtomicOrdering::Relaxed), 8);
+        assert_eq!(cache.metrics.miss_total.load(AtomicOrdering::Relaxed), 8);
+        assert_eq!(
+            cache.metrics.fresh_hit_total.load(AtomicOrdering::Relaxed),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn cold_start_single_flight_wakes_followers_when_leader_is_cancelled() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.short_circuit = Some(true);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+        let cache = Arc::new(cache);
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let first_entered = Arc::new(tokio::sync::Notify::new());
+
+        #[derive(Debug)]
+        struct CancelFirstUpstream {
+            calls: Arc<AtomicUsize>,
+            first_entered: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl Plugin for CancelFirstUpstream {
+            fn tag(&self) -> &str {
+                "cancel_first_upstream"
+            }
+        }
+
+        #[async_trait]
+        impl Executor for CancelFirstUpstream {
+            async fn execute(&self, context: &mut DnsContext) -> Result<ExecStep> {
+                let call = self.calls.fetch_add(1, AtomicOrdering::SeqCst);
+                if call == 0 {
+                    self.first_entered.notify_waiters();
+                    std::future::pending::<()>().await;
+                }
+                let mut resp = cacheable_response_for_domain("cancel.example.", 60);
+                resp.set_id(context.request.id());
+                context.set_response(resp);
+                Ok(ExecStep::Stop)
+            }
+        }
+
+        let program =
+            ChainProgram::single_with_next_executor_for_test(Arc::new(CancelFirstUpstream {
+                calls: calls.clone(),
+                first_entered: first_entered.clone(),
+            }));
+        let next = ExecutorNext::from_program_for_test(program, 0);
+
+        let entered = first_entered.notified();
+        tokio::pin!(entered);
+        entered.as_mut().enable();
+
+        let leader = {
+            let cache = cache.clone();
+            let next = next.clone();
+            tokio::spawn(async move {
+                let mut ctx =
+                    make_context(make_request_with_query("cancel.example.", false, false));
+                let _ = cache.execute_with_next(&mut ctx, Some(next)).await;
+            })
+        };
+        entered.await;
+
+        let follower = {
+            let cache = cache.clone();
+            let next = next.clone();
+            tokio::spawn(async move {
+                let mut req = make_request_with_query("cancel.example.", false, false);
+                req.set_id(42);
+                let mut ctx = make_context(req);
+                cache
+                    .execute_with_next(&mut ctx, Some(next))
+                    .await
+                    .expect("follower should succeed after leader cancellation");
+                assert_eq!(ctx.response().expect("response expected").id(), 42);
+            })
+        };
+
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        leader.abort();
+        let _ = leader.await;
+
+        tokio::time::timeout(Duration::from_secs(2), follower)
+            .await
+            .expect("follower must wake when leader is aborted")
+            .unwrap();
+        assert!(cache.cold_flights.is_idle());
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
     }
 }
