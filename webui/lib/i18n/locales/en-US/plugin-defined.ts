@@ -520,6 +520,7 @@ export const enUSPluginDefined = {
           forward_upstream_error_total: "Upstream failures",
           forward_upstream_timeout_total: "Upstream timeouts",
           forward_upstream_bogus_total: "Upstream bogus answers dropped",
+          forward_upstream_adopted_total: "Upstream answers adopted",
           forward_upstream_latency_count: "Upstream latency samples",
           forward_upstream_latency_sum_ms: "Upstream total latency (ms)",
         },
@@ -527,7 +528,7 @@ export const enUSPluginDefined = {
           forward_query_total:
             "The total number of queries initiated by the forwarding executor.",
           forward_success_total:
-            "The number of forward queries that selected a DNS response.",
+            "The number of forward queries whose response source was selected by the forward plugin; downstream executors may still modify or replace the response.",
           forward_error_total:
             "The number of forward queries that failed to select a DNS response.",
           forward_timeout_total:
@@ -550,6 +551,8 @@ export const enUSPluginDefined = {
             "The number of times this upstream request has timed out.",
           forward_upstream_bogus_total:
             "The number of responses from this upstream discarded because an answer address matched bogus_answer_ips.",
+          forward_upstream_adopted_total:
+            "The number of times this upstream's response was selected by the forward plugin as the answer source; downstream executors may still modify or replace the response, and failed queries or discarded responses are not included.",
           forward_upstream_latency_count:
             "The number of requests included in this upstream latency statistics.",
           forward_upstream_latency_sum_ms:

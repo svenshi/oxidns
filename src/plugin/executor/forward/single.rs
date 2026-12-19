@@ -83,7 +83,7 @@ impl Executor for SingleDnsForwarder {
                     )));
                 }
                 context.set_response(res);
-                self.metrics.record_success(start_ms);
+                self.metrics.record_success(0, start_ms);
                 self.metrics.record_upstream_success(0, start_ms);
             }
             Err(e) => {

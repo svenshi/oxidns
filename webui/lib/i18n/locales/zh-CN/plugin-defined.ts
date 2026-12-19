@@ -476,12 +476,14 @@ export const zhCNPluginDefined = {
           forward_upstream_error_total: "上游失败",
           forward_upstream_timeout_total: "上游超时",
           forward_upstream_bogus_total: "上游虚假应答丢弃",
+          forward_upstream_adopted_total: "上游应答被采用",
           forward_upstream_latency_count: "上游延迟样本",
           forward_upstream_latency_sum_ms: "上游延迟累计(ms)",
         },
         help: {
           forward_query_total: "转发执行器发起的查询总数。",
-          forward_success_total: "选出 DNS 应答的转发查询总数。",
+          forward_success_total:
+            "被 forward 插件选中作为应答来源的转发查询总数；后续 executor 仍可能修改或替换该应答。",
           forward_error_total: "未能选出 DNS 应答的转发查询总数。",
           forward_timeout_total: "因超时未得到上游响应的查询总数。",
           forward_incomplete_alias_selected_total:
@@ -497,6 +499,8 @@ export const zhCNPluginDefined = {
           forward_upstream_timeout_total: "该上游请求超时的次数。",
           forward_upstream_bogus_total:
             "该上游应答因 answer 中的地址命中 bogus_answer_ips 而被丢弃的次数。",
+          forward_upstream_adopted_total:
+            "该上游的应答被 forward 插件选中作为应答来源的次数；后续 executor 仍可能修改或替换该应答，失败查询与被丢弃的应答不计入。",
           forward_upstream_latency_count: "纳入该上游延迟统计的请求数。",
           forward_upstream_latency_sum_ms: "该上游所有请求的总延迟（毫秒）。",
         },
