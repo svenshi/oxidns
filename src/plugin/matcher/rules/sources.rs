@@ -3,6 +3,7 @@
 
 use crate::core::rule_matcher::{
     DomainRuleMatcher, IpPrefixMatcher, IpRuleFamily, split_domain_rule_expression,
+    strip_domain_rule_inline_comment,
 };
 use crate::infra::error::{DnsError, Result as DnsResult};
 use crate::infra::io::{LineClassifier, TextSource};
@@ -38,7 +39,11 @@ pub(crate) fn parse_domain_rules_and_set_tags(
             if line.annotations().blank || line.annotations().leading_comment.is_some() {
                 return Ok(());
             }
-            let (kind, value) = split_domain_rule_expression(line.trimmed());
+            let content = strip_domain_rule_inline_comment(line.trimmed());
+            if content.is_empty() {
+                return Ok(());
+            }
+            let (kind, value) = split_domain_rule_expression(content);
             domain_rules
                 .add_rule(kind, value, "")
                 .map_err(|error| format!("invalid {field} domain rule: {error}"))
@@ -203,5 +208,26 @@ mod tests {
             "$set_a".to_string(),
         ];
         assert_eq!(provider_tags_from_rules(&rules), vec!["set_a"]);
+    }
+
+    #[test]
+    fn file_domain_rules_support_inline_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.txt");
+        std::fs::write(
+            &path,
+            "domain:inline.example.com # note\nfull:exact.example.com#note\n",
+        )
+        .unwrap();
+        let raw_rules = vec![format!("&{}", path.display())];
+
+        let (rules, tags) =
+            parse_domain_rules_and_set_tags(raw_rules, "qname").expect("rules should load");
+
+        assert!(tags.is_empty());
+        assert!(
+            rules.is_match_name(&crate::proto::Name::from_ascii("inline.example.com").unwrap())
+        );
+        assert!(rules.is_match_name(&crate::proto::Name::from_ascii("exact.example.com").unwrap()));
     }
 }

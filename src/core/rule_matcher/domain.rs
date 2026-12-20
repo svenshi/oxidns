@@ -149,6 +149,25 @@ pub(crate) fn split_domain_rule_expression(exp: &str) -> (DomainRuleKind, &str) 
     }
 }
 
+/// Strip an inline `#` comment from a domain rule expression.
+///
+/// For `regexp:` rules, `#` may be part of valid regex syntax such as a
+/// character class, so the expression is returned unchanged. For all other
+/// rule kinds, `#` is not valid domain content and the first occurrence starts
+/// an inline comment.
+#[inline]
+pub(crate) fn strip_domain_rule_inline_comment(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let (kind, _) = split_domain_rule_expression(trimmed);
+    if kind == DomainRuleKind::Regexp {
+        return trimmed;
+    }
+    match trimmed.find('#') {
+        Some(index) => trimmed[..index].trim_end(),
+        None => trimmed,
+    }
+}
+
 /// Exact domain matcher for `full:` rules.
 ///
 /// The caller is responsible for normalizing the domain text before insertion
@@ -568,6 +587,42 @@ mod tests {
         let normalized = normalize_domain_cow("  WWW.Example.COM.  ");
 
         assert_eq!(normalized.as_ref(), "www.example.com");
+    }
+
+    #[test]
+    fn test_strip_domain_rule_inline_comment_by_rule_kind() {
+        assert_eq!(
+            strip_domain_rule_inline_comment("example.com # comment"),
+            "example.com"
+        );
+        assert_eq!(
+            strip_domain_rule_inline_comment("domain:example.com#comment"),
+            "domain:example.com"
+        );
+        assert_eq!(
+            strip_domain_rule_inline_comment("domain:example.com   # 中文注释"),
+            "domain:example.com"
+        );
+        assert_eq!(
+            strip_domain_rule_inline_comment("full:example.com\t# tab"),
+            "full:example.com"
+        );
+        assert_eq!(
+            strip_domain_rule_inline_comment("keyword:cdn#edge"),
+            "keyword:cdn"
+        );
+    }
+
+    #[test]
+    fn test_strip_domain_rule_inline_comment_preserves_regexp() {
+        assert_eq!(
+            strip_domain_rule_inline_comment("regexp:^[^#]+\\.example\\.com$"),
+            "regexp:^[^#]+\\.example\\.com$"
+        );
+        assert_eq!(
+            strip_domain_rule_inline_comment("  regexp:^api#v[0-9]+ # note  "),
+            "regexp:^api#v[0-9]+ # note"
+        );
     }
 
     #[test]

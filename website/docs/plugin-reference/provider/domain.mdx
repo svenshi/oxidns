@@ -58,6 +58,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
   - `keyword:`
   - `regexp:`
   - 无前缀域名
+- 行内注释：无前缀域名及 `full:`/`domain:`/`keyword:` 规则中第一个 `#` 起视为注释；`regexp:` 行不截断 `#`，整行按正则处理，正则说明需单独成行。
 - 运行影响：
   - 在初始化阶段编译为可直接匹配的规则集合。
 
@@ -69,6 +70,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - 文件要求：
   - 每行一条规则。
   - 空行与注释行会被忽略。
+  - 无前缀域名及 `full:`/`domain:`/`keyword:` 规则支持行内 `#` 注释，第一个 `#` 起截断；`regexp:` 行不截断 `#`，注释需单独成行。
 - 运行影响：
   - 文件内容会在初始化或 `reload_provider` 时重新读取，并编译进当前 provider 的本地 matcher。
 
@@ -171,6 +173,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - 一行一条规则。
 - 支持 `full:example.com`、`domain:example.com`、`keyword:cdn`、`regexp:^api\\.example\\.com$`、`example.com`。
 - 空行和以 `#` 开头的注释行会在加载时忽略。
+- 无前缀域名及 `full:`/`domain:`/`keyword:` 规则支持行内 `#` 注释，第一个 `#` 起截断；`regexp:` 行不截断 `#`，注释需单独成行。
 - 域名会规范化为小写并移除尾部 `.`。
 
 ### 管理 API

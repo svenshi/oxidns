@@ -24,7 +24,9 @@ use serde::Deserialize;
 use tracing::{debug, info};
 
 use crate::config::types::PluginConfig;
-use crate::core::rule_matcher::{DomainRuleMatcher, split_domain_rule_expression};
+use crate::core::rule_matcher::{
+    DomainRuleMatcher, split_domain_rule_expression, strip_domain_rule_inline_comment,
+};
 use crate::infra::clock::AppClock;
 use crate::infra::error::{DnsError, Result as DnsResult};
 use crate::infra::io::{LineClassifier, TextLocation, TextSource};
@@ -71,8 +73,12 @@ impl DomainSet {
                 if line.annotations().blank || line.annotations().leading_comment.is_some() {
                     return Ok(());
                 }
+                let content = strip_domain_rule_inline_comment(line.trimmed());
+                if content.is_empty() {
+                    return Ok(());
+                }
                 local_rules += 1;
-                add_domain_rule_from_source(&mut matcher, line.trimmed(), line.location())
+                add_domain_rule_from_source(&mut matcher, content, line.location())
             })
             .map_err(|error| DnsError::plugin(format!("failed to load domain rules: {error}")))?;
         matcher.finalize().map_err(DnsError::plugin)?;
@@ -293,6 +299,59 @@ mod tests {
         assert!(m.is_match_name(&Name::from_ascii("www.google.com").unwrap()));
         assert!(!m.is_match_name(&Name::from_ascii("google").unwrap()));
         assert!(!m.is_match_name(&Name::from_ascii("google.cn").unwrap()));
+    }
+
+    #[test]
+    fn test_domain_set_inline_comments_and_regexp_preservation() {
+        AppClock::start();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("domains.txt");
+        std::fs::write(
+            &path,
+            concat!(
+                "# whole-line comment\n",
+                "domain:sp1.example.com # ascii note\n",
+                "domain:sp2.example.com   # two spaces\n",
+                "domain:sp3.example.com#nospace\n",
+                "domain:sp4.example.com # 中文注释\n",
+                "domain:sp5.example.com #\n",
+                "full:sp6.example.com # full ascii\n",
+                "domain:sp7.example.com\t# tab\n",
+                "regexp:^re[0-9]+\\.example\\.com$\n",
+                "regexp:^[^#]+\\.example\\.org$\n",
+            ),
+        )
+        .unwrap();
+        let args = DomainSetArgs {
+            exps: vec![
+                "domain:inline.example.com # inline comment".to_string(),
+                "regexp:^api#v[0-9]+\\.example\\.net$".to_string(),
+            ],
+            files: vec![path.display().to_string()],
+            sets: Vec::new(),
+        };
+
+        let snapshot = DomainSet::build_local_snapshot("test", &args).unwrap();
+
+        for name in [
+            "sp1.example.com",
+            "sp2.example.com",
+            "sp3.example.com",
+            "sp4.example.com",
+            "sp5.example.com",
+            "sp6.example.com",
+            "sp7.example.com",
+            "inline.example.com",
+            "api#v1.example.net",
+            "re1.example.com",
+            "sub.example.org",
+        ] {
+            let name = Name::from_ascii(name).unwrap();
+            assert!(
+                snapshot.matcher.is_match_name(&name),
+                "expected {name:?} to match"
+            );
+        }
     }
 
     #[test]

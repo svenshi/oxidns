@@ -85,6 +85,30 @@ fn read_file_ignores_empty_comments_and_deduplicates() {
     );
 }
 
+#[test]
+fn read_file_strips_inline_comments_and_preserves_regexp() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("rules.txt");
+    fs::write(
+        &path,
+        concat!(
+            "Example.COM # comment\n",
+            "full:SP.Example.COM#nospace\n",
+            "regexp:^api#v[0-9]+\\.example\\.net$\n",
+        ),
+    )
+    .expect("write rules");
+    let rules = read_rule_file(&path).expect("rules should load");
+    assert_eq!(
+        rules.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+        vec![
+            "domain:example.com",
+            "full:sp.example.com",
+            "regexp:^api#v[0-9]+\\.example\\.net$"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn dynamic_domain_set_appends_and_matches() {
     AppClock::start();

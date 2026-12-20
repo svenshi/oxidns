@@ -44,7 +44,7 @@ Matches the query name in the request.
   - domain expressions, supporting `full:`, `domain:`, `keyword:`, `regexp:`,
     and bare domains without a prefix as `domain:` rules
   - provider references with domain match capability, such as `domain_set` or `geosite`
-  - file references
+  - file references (`&path` is read line by line; bare/`full:`/`domain:`/`keyword:` rules support inline `#` comments, while `regexp:` lines are not truncated at `#`)
 - Runtime impact:
   - Returns `true` when any question name matches any configured rule.
 

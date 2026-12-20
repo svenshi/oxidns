@@ -58,6 +58,7 @@ Provides a high-performance domain rule set that can be referenced by plugins su
   - `keyword:`
   - `regexp:`
   - Bare domains without a prefix
+- Inline comments: for bare domains and `full:`/`domain:`/`keyword:` rules, the first `#` starts a comment. `regexp:` lines are not truncated at `#`; the whole line is treated as the regexp, so regexp comments must be placed on their own line.
 - Runtime impact:
   - Compiled into directly matchable rules during initialization.
 
@@ -69,6 +70,7 @@ Provides a high-performance domain rule set that can be referenced by plugins su
 - File requirements:
   - One rule per line.
   - Empty lines and comment lines are ignored.
+  - Bare domains and `full:`/`domain:`/`keyword:` rules support inline `#` comments (truncated at the first `#`). `regexp:` lines are not truncated at `#`; comments must be on separate lines.
 - Runtime impact:
   - File contents are re-read during initialization or `reload_provider` and compiled into the current provider's local matcher.
 
@@ -171,6 +173,7 @@ Provides a writable local domain rule set. It persists rules to a text file and 
 - One rule per line.
 - Supports `full:example.com`, `domain:example.com`, `keyword:cdn`, `regexp:^api\\.example\\.com$`, and `example.com`.
 - Empty lines and lines starting with `#` are ignored on load.
+- Bare domains and `full:`/`domain:`/`keyword:` rules support inline `#` comments (truncated at the first `#`). `regexp:` lines are not truncated at `#`; comments must be on separate lines.
 - Domains are normalized to lowercase with trailing dots removed.
 
 ### Management API

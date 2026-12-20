@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fs2::FileExt;
 
 use super::rules::{DynamicDomainRuleKind, canonicalize_rule};
+use crate::core::rule_matcher::strip_domain_rule_inline_comment;
 use crate::infra::error::{DnsError, Result as DnsResult};
 use crate::infra::io::{LineClassifier, TextSource};
 
@@ -29,11 +30,11 @@ pub(super) fn read_rule_file(path: &Path) -> DnsResult<Vec<Arc<str>>> {
             // Existing text files follow `domain_set` semantics: bare domains
             // mean suffix-domain rules. Auto-learned exact rules are written
             // with an explicit `full:` prefix.
-            let rule = canonicalize_rule(
-                line.trimmed(),
-                DynamicDomainRuleKind::Domain,
-                line.location(),
-            )?;
+            let content = strip_domain_rule_inline_comment(line.trimmed());
+            if content.is_empty() {
+                return Ok(());
+            }
+            let rule = canonicalize_rule(content, DynamicDomainRuleKind::Domain, line.location())?;
             let rule: Arc<str> = Arc::from(rule);
             if seen.insert(rule.clone()) {
                 rules.push(rule);

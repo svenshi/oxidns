@@ -5,7 +5,9 @@
 
 pub use domain::DomainRuleMatcher;
 #[allow(unused_imports)]
-pub(crate) use domain::{DomainRuleKind, split_domain_rule_expression};
+pub(crate) use domain::{
+    DomainRuleKind, split_domain_rule_expression, strip_domain_rule_inline_comment,
+};
 pub use ip::IpPrefixMatcher;
 #[allow(unused_imports)]
 pub(crate) use ip::IpRuleFamily;
