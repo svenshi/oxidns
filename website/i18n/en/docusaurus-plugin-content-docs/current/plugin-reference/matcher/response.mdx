@@ -79,6 +79,7 @@ Matches CNAME targets in the response.
   - file references
 - Runtime impact:
   - Returns `true` when any CNAME target in the response matches.
+  - Invalid domain expressions are skipped with summarized warnings. If no valid rule or provider matches, the matcher returns `false`. Place rule-file comments on separate lines.
 
 ### quick setup
 

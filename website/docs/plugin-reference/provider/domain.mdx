@@ -60,6 +60,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
   - 无前缀域名
 - 运行影响：
   - 在初始化阶段编译为可直接匹配的规则集合。
+  - 无效规则会汇总告警并跳过，合法规则继续加载。疑似误写但语义合法的规则会告警并保留。
 
 #### `files`
 
@@ -68,9 +69,10 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - 示例：`- "/etc/oxidns/domains.txt"`
 - 文件要求：
   - 每行一条规则。
-  - 空行与注释行会被忽略。
+  - 空行和以 `#` 开头的独立注释行会被忽略。
 - 运行影响：
   - 文件内容会在初始化或 `reload_provider` 时重新读取，并编译进当前 provider 的本地 matcher。
+  - 无效规则被跳过；若 reload 后因无效规则而完全没有可用的本地规则，保留上一次非空本地快照并报告 reload 失败。主动清空文件仍然生效。
 
 #### `sets`
 
@@ -172,6 +174,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - 支持 `full:example.com`、`domain:example.com`、`keyword:cdn`、`regexp:^api\\.example\\.com$`、`example.com`。
 - 空行和以 `#` 开头的注释行会在加载时忽略。
 - 域名会规范化为小写并移除尾部 `.`。
+- 文件和初始规则中的无效表达式会汇总告警并跳过，其他有效规则照常加载。
 
 ### 管理 API
 
@@ -185,12 +188,15 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 | `POST` | `/rules/clear` | 清空该动态规则文件并替换为空快照。 |
 | `POST` | `/reload` | 通过 provider 通用 reload 重新读取文件。 |
 
+添加或删除请求包含无效规则时返回 HTTP `400`（`invalid_rule`），整批规则均不写入。
+
 ### 行为说明
 
 - `contains_name` / `contains_question` 只读取当前热快照，不做文件 I/O。
 - `learn_domain` 或 API 写入后会更新本 provider 快照，引用它的 `qname` 或父级 `domain_set.sets` 无需 reload 即可看到新结果。
 - 自动学习 append 默认异步批量落盘；API add/delete/clear 会等待文件写入和快照替换完成。
 - 外部手工编辑文件不会被自动 watcher 感知，需要调用 `reload_provider` 或 `POST /api/plugins/<tag>/reload`。
+- reload 中因无效规则而没有任何可用规则时，保留上一次非空快照并报告 reload 失败；空文件和显式清空仍允许替换为空快照。
 - remove/clear 会重写该插件管理文件；API 重写不保证保留手写注释。
 
 <Admonition type="note" title="注意事项">

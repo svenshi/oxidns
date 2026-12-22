@@ -62,6 +62,7 @@ pub(crate) mod runtime_control;
 pub mod server;
 
 pub(crate) mod dependency;
+pub(crate) mod domain_rules;
 pub(crate) mod test_utils;
 
 /// Uninitialized plugin returned by factories

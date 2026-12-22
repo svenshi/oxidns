@@ -584,7 +584,7 @@ export const zhCNDocs = {
     args: '`any_match` 的 `args` 为 matcher 表达式列表。\n\n- 类型：`array[string]`；必填：是；默认值：无\n- 支持元素：\n  - matcher tag 引用（如 `"$match_tag"`）\n  - 快捷 matcher 表达式（如 `"qname domain:example.com"`）\n  - 取反 matcher 表达式（如 `"!$has_resp"`）\n- 运行影响：\n  - 按配置顺序依次判断，命中任意一个后立即短路返回 `true`。\n  - 全部不命中时返回 `false`。',
   },
   qname: {
-    args: "`qname` 的 `args` 采用规则列表形式，列表中的每个元素均独立生效。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义域名匹配规则来源。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 当前请求中的任意问题域名命中任一规则时，matcher 返回 `true`。",
+    args: "`qname` 的 `args` 采用规则列表形式，列表中的每个元素均独立生效。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义域名匹配规则来源。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 当前请求中的任意问题域名命中任一规则时，matcher 返回 `true`。\n  - 无效域名规则会汇总告警并跳过。",
   },
   question: {
     args: '- `args`\n  - 类型：`array[string]`；必填：是；默认值：无\n  - 作用：使用 `"$provider_tag"` 形式引用实现了 `contains_question` 的 provider。',
@@ -613,7 +613,7 @@ export const zhCNDocs = {
     args: "`ptr_ip` 的 `args` 采用规则列表形式。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义 PTR 请求名解析出的地址匹配条件。\n- 支持元素：\n  - 单个 IP\n  - CIDR\n  - `ip_set` 引用\n- 运行影响：\n  - 仅对 PTR 查询生效。\n  - PTR 请求名解析出的地址命中任一规则时返回 `true`。",
   },
   cname: {
-    args: "`cname` 的 `args` 采用规则列表形式。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义 CNAME 目标名称匹配条件。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 只检查响应中的 CNAME 目标。\n  - 任一 CNAME 目标命中时返回 `true`。",
+    args: "`cname` 的 `args` 采用规则列表形式。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义 CNAME 目标名称匹配条件。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 只检查响应中的 CNAME 目标。\n  - 任一 CNAME 目标命中时返回 `true`。\n  - 无效域名规则会汇总告警并跳过。",
   },
   rcode: {
     args: "`rcode` 的 `args` 为 rcode 列表。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义可命中的响应码集合。\n- 同时支持枚举文本和十进制数值，例如 `NOERROR` / `SERVFAIL` / `NXDOMAIN` 或 `0` / `2` / `3`；同一个列表中可以混用两种格式。\n- 未知或未来扩展响应码可继续使用数值形式匹配。\n- 运行影响：\n  - 仅当上下文中已有响应且 rcode 命中配置集合时返回 `true`。",
@@ -669,15 +669,15 @@ export const zhCNDocs = {
     args: "无独立配置字段。",
   },
   domain_set: {
-    exps: "- 类型：`array`；必填：否；默认值：空数组\n- 作用：定义内联域名表达式列表。\n- 支持内容：\n  - `full:`\n  - `domain:`\n  - `keyword:`\n  - `regexp:`\n  - 无前缀域名（按 `domain:` 处理）\n- 运行影响：\n  - 在初始化阶段编译为可直接匹配的规则集合。",
+    exps: "- 类型：`array`；必填：否；默认值：空数组\n- 作用：定义内联域名表达式列表。\n- 支持内容：\n  - `full:`\n  - `domain:`\n  - `keyword:`\n  - `regexp:`\n  - 无前缀域名（按 `domain:` 处理）\n- 运行影响：\n  - 在初始化阶段编译为可直接匹配的规则集合。\n  - 无效域名规则会汇总告警并跳过。",
     files:
-      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：指定外部规则文件路径列表。\n- 文件要求：\n  - 每行一条规则。\n  - 空行与注释行会被忽略。\n- 运行影响：\n  - 文件内容会在初始化或 `reload_provider` 时重新读取，并编译进当前 provider 的本地 matcher。",
+      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：指定外部规则文件路径列表。\n- 文件要求：\n  - 每行一条规则。\n  - 空行与注释行会被忽略。\n- 运行影响：\n  - 文件内容会在初始化或 `reload_provider` 时重新读取，并编译进当前 provider 的本地 matcher。\n  - 无效域名规则会汇总告警并跳过；若全部规则无效，reload 保留上次非空快照。",
     sets: "- 类型：`array`；必填：否；默认值：空数组\n- 作用：引用其它具备域名匹配能力的 provider。\n- 约束：\n  - 允许引用任意具备域名匹配能力的 provider，例如 `domain_set`、`geosite`、`adguard_rule`。\n- 运行影响：\n  - 当前 provider 只保存被引用 provider 的稳定句柄，不复制其规则。\n  - 下游 provider 单独 reload 后，当前 `domain_set` 无需 reload 即可看到新结果。",
   },
   dynamic_domain_set: {
-    path: "- 类型：`string`；必填：是；默认值：无\n- 作用：指定该 provider 管理的本地规则文件路径。\n- 文件要求：\n  - machine-managed：由插件维护，不保留手写注释。\n  - 一行一条规则，支持 `full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名（按 `domain:` 解析）。\n  - 空行与 `#` 开头的注释行在加载时忽略。\n- 运行影响：\n  - 文件不存在时自动创建。\n  - 文件存在时会在启动和 `reload_provider` 时重新读取。\n  - 外部手工编辑文件不会被自动感知，需要手动 reload。",
+    path: "- 类型：`string`；必填：是；默认值：无\n- 作用：指定该 provider 管理的本地规则文件路径。\n- 文件要求：\n  - machine-managed：由插件维护，不保留手写注释。\n  - 一行一条规则，支持 `full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名（按 `domain:` 解析）。\n  - 空行与 `#` 开头的注释行在加载时忽略。\n- 运行影响：\n  - 文件不存在时自动创建。\n  - 文件存在时会在启动和 `reload_provider` 时重新读取。\n  - 无效规则会告警并跳过；若全部规则无效，reload 保留上次非空快照。\n  - 外部手工编辑文件不会被自动感知，需要手动 reload。",
     bootstrap_rules:
-      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：当 `path` 文件不存在时写入的初始规则。\n- 支持内容：`full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名。\n- 运行影响：\n  - 文件已存在时该字段不生效。\n  - 仅用于首次 bootstrap，后续追加请通过 `learn_domain` 或管理 API。",
+      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：当 `path` 文件不存在时写入的初始规则。\n- 支持内容：`full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名。\n- 运行影响：\n  - 文件已存在时该字段不生效。\n  - 仅用于首次 bootstrap，后续追加请通过 `learn_domain` 或管理 API。\n  - 无效初始规则会告警并跳过。",
     queue_size:
       "- 类型：`integer`；必填：否；默认值：`1024`\n- 配置要求：必须大于 0。\n- 作用：定义自动学习从请求路径到后台写线程的有界队列大小。\n- 运行影响：队列满时新增 append 会阻塞或被丢弃，取决于上游调用方。",
     batch_size:
