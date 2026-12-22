@@ -203,6 +203,15 @@ function QueryRecorderDetail(props: PluginDetailComponentProps) {
             ),
           }),
         },
+        {
+          label: t(WEBUI.queryRecorder.retentionSizeLabel),
+          // Unset retention_size means no record-count limit, which is not a
+          // runtime default and needs its own placeholder.
+          value:
+            props.plugin.config.retention_size == null
+              ? t(WEBUI.queryRecorder.retentionUnlimited)
+              : String(props.plugin.config.retention_size),
+        },
       ]}
       tabValue={tab}
       onTabValueChange={setTab}
