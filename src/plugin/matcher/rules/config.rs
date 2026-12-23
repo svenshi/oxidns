@@ -4,6 +4,78 @@
 use serde_yaml_ng::{Number, Value};
 
 use crate::infra::error::{DnsError, Result as DnsResult};
+use crate::plugin::domain_rules::{DomainRuleDiagnostics, InvalidDomainRule};
+
+#[derive(Default)]
+pub(crate) struct DomainRuleInputs {
+    pub(crate) rules: Vec<String>,
+    pub(crate) diagnostics: DomainRuleDiagnostics,
+    pub(crate) has_input: bool,
+}
+
+impl DomainRuleInputs {
+    fn add_value(&mut self, source: &str, raw: &str) {
+        for (index, line) in raw.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            self.has_input = true;
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            let location = format!("{source}, line {}", index + 1);
+            // Validate before splitting. Otherwise words following a quoted '#'
+            // could become independent, unintended domain rules or provider
+            // tags.
+            if rule_tokens(line).any(|token| token.starts_with('#')) {
+                self.diagnostics.invalid(
+                    &location,
+                    line,
+                    &InvalidDomainRule::new("inline_comment", "comments must be on separate lines"),
+                );
+                continue;
+            }
+            for token in rule_tokens(line) {
+                if token == "$" || token == "&" {
+                    self.diagnostics.invalid(
+                        &location,
+                        token,
+                        &InvalidDomainRule::new(
+                            "empty_reference",
+                            "empty provider or file reference",
+                        ),
+                    );
+                } else {
+                    self.rules.push(token.to_owned());
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn parse_domain_rules_from_value(args: Option<Value>) -> DnsResult<DomainRuleInputs> {
+    let args = args.ok_or_else(|| DnsError::plugin("matcher requires args"))?;
+    let mut input = DomainRuleInputs::default();
+    visit_rule_strings("matcher args", &args, |index, raw| {
+        let source = index.map_or_else(|| "args".into(), |i| format!("args[{i}]"));
+        input.add_value(&source, raw);
+        Ok(())
+    })?;
+    Ok(input)
+}
+
+pub(crate) fn parse_domain_quick_setup_rules(param: Option<String>) -> DnsResult<DomainRuleInputs> {
+    let raw = param.ok_or_else(|| DnsError::plugin("quick setup requires matcher parameter"))?;
+    let mut input = DomainRuleInputs::default();
+    input.add_value("quick setup", &raw);
+    if !input.has_input {
+        return Err(DnsError::plugin(
+            "quick setup requires non-empty matcher parameter",
+        ));
+    }
+    Ok(input)
+}
 
 pub(crate) fn parse_rules_from_value(args: Option<Value>) -> DnsResult<Vec<String>> {
     let args = args.ok_or_else(|| DnsError::plugin("matcher requires args"))?;
@@ -28,13 +100,23 @@ pub(crate) fn visit_rule_list(
     value: &Value,
     mut visit: impl FnMut(Option<usize>, &str) -> DnsResult<()>,
 ) -> DnsResult<()> {
+    visit_rule_strings(field, value, |index, raw| {
+        rule_tokens(raw).try_for_each(|token| visit(index, token))
+    })
+}
+
+fn visit_rule_strings(
+    field: &str,
+    value: &Value,
+    mut visit: impl FnMut(Option<usize>, &str) -> DnsResult<()>,
+) -> DnsResult<()> {
     match value {
-        Value::String(value) => rule_tokens(value).try_for_each(|token| visit(None, token))?,
+        Value::String(value) => visit(None, value)?,
         Value::Sequence(sequence) => {
             for (idx, item) in sequence.iter().enumerate() {
                 match item {
                     Value::String(value) => {
-                        rule_tokens(value).try_for_each(|token| visit(Some(idx), token))?;
+                        visit(Some(idx), value)?;
                     }
                     other => {
                         return Err(DnsError::plugin(format!(
@@ -146,6 +228,27 @@ fn rule_tokens(raw: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn domain_inline_comment_cannot_create_independent_rules() {
+        let input = parse_domain_rules_from_value(Some(Value::Sequence(vec![
+            Value::String("domain:wrong.example # com $not_a_provider".into()),
+            Value::String("full:hash#tag.example domain:good.example".into()),
+        ])))
+        .unwrap();
+        assert_eq!(
+            input.rules,
+            ["full:hash#tag.example", "domain:good.example"]
+        );
+        assert_eq!(input.diagnostics.skipped(), 1);
+
+        let input = parse_domain_rules_from_value(Some(Value::String(
+            "# separate comment\nfull:first.example\ndomain:wrong.example # com\nfull:second.example &".into(),
+        )))
+        .unwrap();
+        assert_eq!(input.rules, ["full:first.example", "full:second.example"]);
+        assert_eq!(input.diagnostics.skipped(), 2);
+    }
 
     #[test]
     fn quick_setup_rules_are_validated_and_split() {

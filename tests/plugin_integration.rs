@@ -3589,6 +3589,109 @@ plugins:
     Ok(())
 }
 
+#[tokio::test]
+async fn test_native_domain_rule_sources_tolerate_invalid_rules() -> Result<()> {
+    use oxidns::proto::rdata::CNAME;
+
+    let dir = TempDir::new()?;
+    let rules_path = dir.path().join("domains.txt");
+    fs::write(
+        &rules_path,
+        "domain:valid.example\ndomain:bad..example\nregexp:[bad\ndomain:commented.example # note\nfull:hash#tag.example\n",
+    )?;
+    let rules_path = rules_path.to_string_lossy().replace('\\', "/");
+    let yaml = format!(
+        r#"
+log:
+  level: info
+plugins:
+  - tag: domains
+    type: domain_set
+    args:
+      files: ["{rules_path}"]
+      exps: ["full:inline.example", "domain:.bad"]
+  - tag: domain_match
+    type: qname
+    args: ["$domains"]
+  - tag: file_match
+    type: qname
+    args: ["&{rules_path}", "domain:wrong.example # com", "regexp:[invalid"]
+  - tag: cname_match
+    type: cname
+    args: ["&{rules_path}", "domain:.bad"]
+  - tag: empty_match
+    type: qname
+    args: ["domain:.example", "regexp:[invalid"]
+  - tag: empty_cname
+    type: cname
+    args: ["regexp:[invalid"]
+"#
+    );
+    let registry = plugin::init(parse_config(&yaml)?).await?;
+    for tag in ["domain_match", "file_match"] {
+        let matcher = registry.get_plugin(tag).unwrap().to_matcher();
+        for name in ["valid.example", "hash#tag.example"] {
+            assert!(
+                matcher.is_match(&mut make_context(registry.clone(), name)),
+                "{tag}: {name}"
+            );
+        }
+        for name in [
+            "bad.example",
+            "commented.example",
+            "wrong.example",
+            "www.com",
+        ] {
+            assert!(
+                !matcher.is_match(&mut make_context(registry.clone(), name)),
+                "{tag}: {name}"
+            );
+        }
+    }
+    assert!(
+        registry
+            .get_plugin("domain_match")
+            .unwrap()
+            .to_matcher()
+            .is_match(&mut make_context(registry.clone(), "inline.example"))
+    );
+    assert!(
+        !registry
+            .get_plugin("empty_match")
+            .unwrap()
+            .to_matcher()
+            .is_match(&mut make_context(registry.clone(), "valid.example"))
+    );
+
+    for (target, expected) in [("valid.example", true), ("bad.example", false)] {
+        let mut context = make_context(registry.clone(), "alias.example");
+        let mut response = Message::new();
+        response.add_answer(oxidns::proto::Record::from_rdata(
+            Name::from_ascii("alias.example")?,
+            60,
+            oxidns::proto::RData::CNAME(CNAME(Name::from_ascii(target)?)),
+        ));
+        context.set_response(response);
+        assert_eq!(
+            registry
+                .get_plugin("cname_match")
+                .unwrap()
+                .to_matcher()
+                .is_match(&mut context),
+            expected
+        );
+        assert!(
+            !registry
+                .get_plugin("empty_cname")
+                .unwrap()
+                .to_matcher()
+                .is_match(&mut context)
+        );
+    }
+    registry.destroy().await;
+    Ok(())
+}
+
 #[cfg(feature = "plugin-dynamic-domain")]
 #[tokio::test]
 async fn test_dynamic_domain_set_learns_through_sequence_and_parent_domain_set() -> Result<()> {

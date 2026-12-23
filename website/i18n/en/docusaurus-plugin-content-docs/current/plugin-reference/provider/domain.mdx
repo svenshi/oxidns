@@ -60,6 +60,7 @@ Provides a high-performance domain rule set that can be referenced by plugins su
   - Bare domains without a prefix
 - Runtime impact:
   - Compiled into directly matchable rules during initialization.
+  - Invalid rules are skipped with summarized warnings. Suspicious rules with valid semantics are retained with warnings.
 
 #### `files`
 
@@ -68,9 +69,10 @@ Provides a high-performance domain rule set that can be referenced by plugins su
 - Example: `- "/etc/oxidns/domains.txt"`
 - File requirements:
   - One rule per line.
-  - Empty lines and comment lines are ignored.
+  - Empty lines and standalone comment lines starting with `#` are ignored.
 - Runtime impact:
   - File contents are re-read during initialization or `reload_provider` and compiled into the current provider's local matcher.
+  - Invalid rules are skipped. If invalid rules leave a reload with no usable local rules, a previous non-empty local snapshot is retained and reload reports failure. An intentionally empty file can still clear the local snapshot.
 
 #### `sets`
 
@@ -172,6 +174,7 @@ Provides a writable local domain rule set. It persists rules to a text file and 
 - Supports `full:example.com`, `domain:example.com`, `keyword:cdn`, `regexp:^api\\.example\\.com$`, and `example.com`.
 - Empty lines and lines starting with `#` are ignored on load.
 - Domains are normalized to lowercase with trailing dots removed.
+- Invalid expressions in files and bootstrap rules are skipped with summarized warnings; other valid rules continue loading.
 
 ### Management API
 
@@ -185,12 +188,15 @@ These plugin endpoints are exposed under the default management prefix as `/api/
 | `POST` | `/rules/clear` | Clears the dynamic file and swaps in an empty snapshot. |
 | `POST` | `/reload` | Uses the generic provider reload endpoint to re-read the file. |
 
+An add or remove request containing an invalid rule returns HTTP `400` (`invalid_rule`) and the entire batch is rejected.
+
 ### Behavior
 
 - `contains_name` and `contains_question` only read the current hot snapshot and never perform file I/O.
 - Writes from `learn_domain` or the API update this provider's snapshot immediately; `qname` and parent `domain_set.sets` references see the new result without reload.
 - Learned appends are asynchronous and batched by default; API add/delete/clear waits for file persistence and snapshot replacement.
 - External manual file edits require `reload_provider` or `POST /api/plugins/<tag>/reload`; v1 does not include a file watcher.
+- If invalid rules leave a reload with no usable rules, a previous non-empty snapshot is retained and reload reports failure. An empty file or an explicit clear can still replace it with an empty snapshot.
 - remove/clear rewrites the managed file; API rewrites are not guaranteed to preserve hand-written comments.
 
 <Admonition type="note" title="Notes">

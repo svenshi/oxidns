@@ -47,6 +47,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
   - 文件引用
 - 运行影响：
   - 当前请求中的任意问题域名命中任一规则时，matcher 返回 `true`。
+  - 无效域名表达式会汇总告警并跳过。如果没有有效规则或 provider 命中，matcher 返回 `false`。规则文件支持独立注释行；请将说明放在规则之外。
 
 ### quick setup
 

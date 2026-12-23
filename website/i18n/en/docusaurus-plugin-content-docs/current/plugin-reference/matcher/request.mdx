@@ -47,6 +47,7 @@ Matches the query name in the request.
   - file references
 - Runtime impact:
   - Returns `true` when any question name matches any configured rule.
+  - Invalid domain expressions are skipped with summarized warnings. If no valid rule or provider matches, the matcher returns `false`. Place rule-file comments on separate lines.
 
 ### quick setup
 

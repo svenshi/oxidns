@@ -2,7 +2,7 @@ name: Hotpath
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'v*', 'release/**']
     paths:
       - '**/*.rs'
       - '**/Cargo.toml'
@@ -13,6 +13,7 @@ on:
       - .github/workflows/hotpath.yml
       - .github/workflows/hotpath-comment.yml
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   schedule:
     - cron: '0 19 * * 0'
   workflow_dispatch:
@@ -61,10 +62,16 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       CARGO_TERM_COLOR: always
+      BASELINE_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+    defaults:
+      run:
+        working-directory: head
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: head
           persist-credentials: false
       - name: Install Valgrind
         run: |
@@ -76,49 +83,87 @@ jobs:
         with:
           toolchain: '1.99.0'
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: head -> target
       - name: Install just
         uses: taiki-e/install-action@v2
         with:
           tool: just
-      - name: Download default-branch baseline
+      - name: Download target-branch baseline
+        id: baseline
         continue-on-error: true
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          BASELINE_BRANCH: ${{ github.event.repository.default_branch }}
           BENCH_TARGET: ${{ matrix.target }}
         run: |
           python3 .github/scripts/hotpath.py download-baseline \
-            --branch "$BASELINE_BRANCH" --target "$BENCH_TARGET" --output hotpath-baseline
+            --branch "$BASELINE_BRANCH" --revision "$BASELINE_SHA" \
+            --target "$BENCH_TARGET" --output "$RUNNER_TEMP/hotpath-baseline"
+          if [ -d "$RUNNER_TEMP/hotpath-baseline" ]; then
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout PR base when no matching baseline exists
+        id: checkout-base
+        if: github.event_name == 'pull_request' && steps.baseline.outputs.found != 'true'
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Measure PR base
+        id: measure-base
+        if: steps.checkout-base.outcome == 'success'
+        continue-on-error: true
+        working-directory: base
+        env:
+          BENCH_TARGET: ${{ matrix.target }}
+          TIER: ${{ needs.catalog.outputs.tier }}
+        run: |
+          python3 .github/scripts/hotpath.py run \
+            --target "$BENCH_TARGET" --tier "$TIER" --output "$RUNNER_TEMP/hotpath-baseline"
       - name: Run native and Callgrind benchmarks
         env:
           BENCH_TARGET: ${{ matrix.target }}
           TIER: ${{ needs.catalog.outputs.tier }}
         run: |
           python3 .github/scripts/hotpath.py run \
-            --target "$BENCH_TARGET" --tier "$TIER" --output hotpath-reports
-      - name: Evaluate performance gate
+            --target "$BENCH_TARGET" --tier "$TIER" --output "$RUNNER_TEMP/hotpath-reports"
+      - name: Evaluate performance report
         if: always()
         run: |
-          mkdir -p hotpath-reports
-          python3 .github/scripts/hotpath.py gate hotpath-reports \
-            --baseline hotpath-baseline --output hotpath-reports/gate/result.json \
-            > hotpath-reports/summary.md
+          reports="$RUNNER_TEMP/hotpath-reports"
+          mkdir -p "$reports"
+          python3 .github/scripts/hotpath.py gate "$reports" \
+            --baseline "$RUNNER_TEMP/hotpath-baseline" --baseline-branch "$BASELINE_BRANCH" \
+            --baseline-revision "$BASELINE_SHA" --output "$reports/gate/result.json" \
+            > "$reports/summary.md"
       - name: Write benchmark summary
         if: always()
         run: |
-          if [ ! -s hotpath-reports/summary.md ]; then
-            mkdir -p hotpath-reports
-            echo '## 🔴 Benchmark execution or report validation failed' > hotpath-reports/summary.md
+          reports="$RUNNER_TEMP/hotpath-reports"
+          if [ ! -s "$reports/summary.md" ]; then
+            mkdir -p "$reports"
+            echo '## 🔴 Benchmark execution or report validation failed' > "$reports/summary.md"
           fi
-          cat hotpath-reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat "$reports/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Save reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: hotpath-${{ matrix.target }}
-          path: hotpath-reports/
+          path: ${{ runner.temp }}/hotpath-reports/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Save measured base reports
+        if: always() && steps.measure-base.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: hotpath-base-${{ matrix.target }}
+          path: ${{ runner.temp }}/hotpath-baseline/
           retention-days: 14
           if-no-files-found: error
   gate:
@@ -127,7 +172,7 @@ jobs:
     needs: [catalog, benchmark]
     runs-on: ubuntu-latest
     steps:
-      - name: Require successful benchmark and regression checks
+      - name: Require successful benchmark and report checks
         env:
           CATALOG_RESULT: ${{ needs.catalog.result }}
           BENCHMARK_RESULT: ${{ needs.benchmark.result }}

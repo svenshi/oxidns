@@ -13,7 +13,7 @@ use super::backend::DynamicDomainSetBackend;
 use super::rules::{DynamicDomainMutation, DynamicDomainRuleKind};
 use crate::api::query::{parse_usize_param, visit_query_params};
 use crate::api::{ApiHandler, json_error, json_ok};
-use crate::infra::error::Result as DnsResult;
+use crate::infra::error::{DnsError, Result as DnsResult};
 use crate::register_plugin_api;
 
 const DEFAULT_LIST_LIMIT: usize = 500;
@@ -123,6 +123,9 @@ impl ApiHandler for RulesAddHandler {
             .await
         {
             Ok(result) => json_ok(StatusCode::OK, &MutationResponse::from(result)),
+            Err(DnsError::InvalidRule(err)) => {
+                json_error(StatusCode::BAD_REQUEST, "invalid_rule", err)
+            }
             Err(err) => json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "dynamic_domain_set_add_failed",
@@ -147,6 +150,9 @@ impl ApiHandler for RulesRemoveHandler {
             .await
         {
             Ok(result) => json_ok(StatusCode::OK, &MutationResponse::from(result)),
+            Err(DnsError::InvalidRule(err)) => {
+                json_error(StatusCode::BAD_REQUEST, "invalid_rule", err)
+            }
             Err(err) => json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "dynamic_domain_set_remove_failed",

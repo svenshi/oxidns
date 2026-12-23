@@ -12,7 +12,7 @@ import hotpath
 import hotpath_comment as comment
 
 
-def archive(identifier='group/test', baseline=100, current=110, reason='@everyone untrusted Markdown'):
+def archive(identifier='group/test', baseline=100, current=110, reason='@everyone untrusted Markdown', baseline_branch=None):
     result = {'schema_version': 1, 'policy': hotpath.policy(), 'rows': [{
         'id': identifier, 'metrics': {'ns_per_op': 123, 'instructions_per_op': current,
                                     'allocated_bytes_per_op': 100},
@@ -20,6 +20,8 @@ def archive(identifier='group/test', baseline=100, current=110, reason='@everyon
                     'allocated_bytes_per_op': {'baseline': 100}} if baseline is not None else {},
         'status': 'stable', 'reason': reason,
         'baseline_revision': '@everyone'}]}
+    if baseline_branch is not None:
+        result['baseline_branch'] = baseline_branch
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w') as bundle:
         bundle.writestr('gate/result.json', json.dumps(result))
@@ -34,13 +36,14 @@ class FakeGitHub:
                     'head_repository': {'full_name': 'fork/repo', 'owner': {'login': 'fork'}},
                     'pull_requests': []}
         self.pr = {'number': 7, 'state': 'open', 'head': {'sha': 'a' * 40, 'repo': {'full_name': 'fork/repo'}},
-                   'base': {'repo': {'full_name': 'owner/repo'}}}
+                   'base': {'repo': {'full_name': 'owner/repo'}, 'ref': 'v1.8.0'}}
         self.comments = []
         self.runs = [self.run]
         self.writes = []
         self.payload = archive()
         self.head_reads = 0
         self.change_head = False
+        self.change_base = False
 
     def request(self, path, method='GET', data=None, binary=False):
         if method != 'GET':
@@ -51,6 +54,8 @@ class FakeGitHub:
             pr = copy.deepcopy(self.pr)
             if self.change_head and self.head_reads > 1:
                 pr['head']['sha'] = 'b' * 40
+            if self.change_base and self.head_reads > 1:
+                pr['base']['ref'] = 'main'
             return pr
         if path.endswith('/actions/runs/20'):
             return self.run
@@ -75,11 +80,11 @@ class CommentTest(unittest.TestCase):
         for reason, expected in (('runner OS image changed', 'runner OS image changed'),
                                  ('No baseline', 'No baseline'),
                                  ('@everyone', 'Baseline unavailable or incompatible')):
-            rows, _ = comment.artifact_rows(archive(baseline=None, reason=reason))
+            rows, _, _ = comment.artifact_rows(archive(baseline=None, reason=reason))
             self.assertEqual(rows[0]['reason'], expected)
 
     def test_data_only_archive_recomputes_verdict_and_does_not_extract_paths(self):
-        rows, _ = comment.artifact_rows(archive())
+        rows, _, _ = comment.artifact_rows(archive())
         self.assertEqual(rows[0]['status'], 'regression')
         self.assertIsNone(rows[0]['reason'])
         self.assertIsNone(rows[0]['baseline_revision'])
@@ -89,12 +94,27 @@ class CommentTest(unittest.TestCase):
 
     def test_fork_pr_is_resolved_through_api_and_comment_created(self):
         api = FakeGitHub()
+        api.payload = archive(baseline_branch='v1.8.0')
         self.assertTrue(comment.publish(api, 'owner/repo', api.run))
         path, method, data = api.writes[0]
         self.assertEqual((path, method), ('/repos/owner/repo/issues/7/comments', 'POST'))
-        self.assertIn('🔴 Performance gate failed', data['body'])
+        self.assertIn('⚠️ Performance regressions detected', data['body'])
+        self.assertIn('🔴 ↑ +10.00%', data['body'])
+        self.assertNotIn('Workflow failed or reports are incomplete', data['body'])
         self.assertNotIn('@everyone', data['body'])
         self.assertIn('Full reports and logs', data['body'])
+        self.assertIn('Baseline branch: `v1.8.0`', data['body'])
+
+    def test_retargeted_pr_does_not_receive_the_previous_baseline(self):
+        api = FakeGitHub()
+        api.payload = archive(baseline_branch='main')
+        self.assertFalse(comment.publish(api, 'owner/repo', api.run))
+        self.assertEqual(api.writes, [])
+        api = FakeGitHub()
+        api.payload = archive(baseline_branch='v1.8.0')
+        api.change_base = True
+        self.assertFalse(comment.publish(api, 'owner/repo', api.run))
+        self.assertEqual(api.writes, [])
 
     def test_update_existing_comment_and_clear_previous_failure(self):
         api = FakeGitHub()
@@ -130,6 +150,14 @@ class CommentTest(unittest.TestCase):
         api.payload = b'not a zip'
         comment.publish(api, 'owner/repo', api.run)
         self.assertIn('🔴 Performance gate failed', api.writes[0][2]['body'])
+        self.assertIn('reports are incomplete', api.writes[0][2]['body'])
+
+    def test_failed_workflow_reports_regressions_and_execution_failure(self):
+        api = FakeGitHub()
+        api.run['conclusion'] = 'failure'
+        comment.publish(api, 'owner/repo', api.run)
+        self.assertIn('🔴 Performance gate failed', api.writes[0][2]['body'])
+        self.assertIn('🔴 ↑ +10.00%', api.writes[0][2]['body'])
         self.assertIn('reports are incomplete', api.writes[0][2]['body'])
 
     def test_cross_host_redirect_drops_token(self):
