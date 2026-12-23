@@ -66,11 +66,20 @@ hashes, feature selection, profile, compiler, platform, and profiler versions.
 
 ## Baselines and interpretation
 
-For each benchmark target, the workflow looks for a downloadable artifact in
-recent successful push, scheduled, or manually dispatched runs on the default
-branch, newest first. Missing or expired artifacts fall back to older candidates.
-Unavailable baselines do not prevent measurement. Old Cloud artifacts are not
-compared.
+PRs compare their head against the target branch (`base.ref`) at the exact
+base commit (`base.sha`) recorded in the PR event. For each benchmark target,
+the workflow first looks for a downloadable artifact from a successful push,
+scheduled, or manually dispatched run at that branch and commit. If no such
+artifact is available, it checks out the base commit separately and measures
+it in the same job, saving the base reports as a separate artifact. Only
+reports from that branch and commit qualify as the PR baseline. Editing a PR,
+including retargeting it, triggers a new run.
+
+Non-PR runs look for recent successful artifacts on their own branch, newest
+first. Pushes to the main, version, and release branches refresh their reports
+according to the workflow's path filters. Manually dispatched runs can refresh
+a baseline on another branch. Unavailable or incompatible baselines do not
+prevent head measurement. Old Cloud artifacts are not compared.
 
 Instruction and allocation changes are shown only when fixture identity,
 iterations, profile, features, compiler, OS and architecture, runner image OS,
@@ -90,9 +99,9 @@ changes in the script like workflow changes. Timing is diagnostic only and
 never fails the gate.
 
 The visual report follows the structure of the [official hotpath PR example](https://github.com/hotpath-rs/hotpath/pull/764#issuecomment-6430183334):
-a verdict and counts first, baseline → head values with percentages, and folded
-related metrics. 🔴 ↑ means a regression beyond policy; 🟢 ↓ is a significant
-improvement; ⚪ shows changes within limits; ⚠️ means no valid comparison.
+a verdict and counts first, the baseline branch, baseline → head values with
+percentages, and folded related metrics. 🔴 ↑ means a regression beyond policy;
+🟢 ↓ is a significant improvement; ⚪ shows changes within limits; ⚠️ means no valid comparison.
 Regressions appear first. One regressed metric fails a case even if another
 metric improves. An empty report set fails; missing or incompatible baselines
 are explicitly skipped so the initial baseline can be established.

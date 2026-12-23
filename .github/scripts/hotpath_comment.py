@@ -18,7 +18,7 @@ import hotpath
 MARKER = '<!-- oxidns-hotpath -->'
 MAX_ARCHIVE = 64 * 1024 * 1024
 SKIP_REASONS = {
-    'No baseline', 'invalid baseline report', 'baseline report format changed',
+    'No baseline', 'invalid baseline report', 'baseline report format changed', 'baseline revision changed',
     'schema_version changed', 'benchmark changed', 'id changed', 'target changed',
     'iterations changed', 'fixture_sha256 changed', 'profile changed', 'features changed',
     'runner OS image changed', 'runner_image changed', 'rustc changed', 'os changed',
@@ -76,6 +76,9 @@ def artifact_rows(archive):
         result = json.loads(payload)
     if not isinstance(result, dict) or result.get('schema_version') != 1 or not isinstance(result.get('rows'), list) or len(result['rows']) > 200:
         raise ValueError('invalid gate result')
+    baseline_branch = result.get('baseline_branch')
+    if baseline_branch is not None and (not isinstance(baseline_branch, str) or not 0 < len(baseline_branch) <= 1024):
+        raise ValueError('invalid baseline branch')
     rules = hotpath.validate_policy(result['policy'])
     rows = []
     for row in result['rows']:
@@ -112,10 +115,10 @@ def artifact_rows(archive):
         rows.append({'id': row['id'], 'metrics': metrics, 'changes': changes if comparable else {},
                      'status': status, 'reason': reason,
                      'baseline_revision': revision})
-    return rows, rules
+    return rows, rules, baseline_branch
 
 
-def select_pr(api, repo, run):
+def select_pr(api, repo, run, baseline_branch=None):
     candidates = run.get('pull_requests', [])
     if not candidates:
         head = f"{run['head_repository']['owner']['login']}:{run['head_branch']}"
@@ -124,7 +127,8 @@ def select_pr(api, repo, run):
         pr = api.request(f"/repos/{repo}/pulls/{candidate['number']}")
         if (pr['state'] == 'open' and pr['head']['sha'] == run['head_sha']
                 and pr['head']['repo'] and pr['head']['repo']['full_name'] == run['head_repository']['full_name']
-                and pr['base']['repo']['full_name'] == repo):
+                and pr['base']['repo']['full_name'] == repo
+                and (baseline_branch is None or pr['base']['ref'] == baseline_branch)):
             return pr
     return None
 
@@ -143,6 +147,7 @@ def publish(api, repo, run):
            and item['head_repository']['full_name'] == run['head_repository']['full_name'] for item in runs):
         return False
     rules = None
+    baseline_branch = None
     rows, problems = [], 0
     for artifact in api.pages(f"/repos/{repo}/actions/runs/{run['id']}/artifacts", 'artifacts'):
         if not re.fullmatch(r'hotpath-[a-z][a-z0-9_]*', artifact['name']):
@@ -152,20 +157,28 @@ def publish(api, repo, run):
             continue
         try:
             payload = api.request(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", binary=True)
-            artifact_result, artifact_policy = artifact_rows(payload)
+            artifact_result, artifact_policy, artifact_branch = artifact_rows(payload)
             if rules is not None and rules != artifact_policy:
                 raise ValueError('benchmark artifacts have conflicting policies')
+            if rules is not None and artifact_branch != baseline_branch:
+                raise ValueError('benchmark artifacts have conflicting baseline branches')
             rules = artifact_policy
+            baseline_branch = artifact_branch
             rows.extend(artifact_result)
         except (ValueError, KeyError, TypeError, OSError, RecursionError, zipfile.BadZipFile):
             problems += 1
     if len({row['id'] for row in rows}) != len(rows):
         raise ValueError('duplicate benchmark reports')
+    if baseline_branch is not None and pr['base']['ref'] != baseline_branch:
+        pr = select_pr(api, repo, run, baseline_branch)
+        if not pr:
+            return False
     counts = {status: sum(row['status'] == status for row in rows)
               for status in ('regression', 'improvement', 'stable', 'skipped')}
     failed = run['conclusion'] != 'success' or problems or not rows or counts['regression']
     result = {'status': 'failed' if failed else 'skipped' if counts['skipped'] == len(rows) else 'passed',
-              'counts': counts, 'rows': rows, 'policy': rules or hotpath.policy()}
+              'counts': counts, 'rows': rows, 'policy': rules or hotpath.policy(),
+              'baseline_branch': baseline_branch}
     link = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run['id']}"
     body = f"{MARKER}\n<!-- run:{run['id']} attempt:{run['run_attempt']} -->\n" + hotpath.render(result)
     body += f"\nCommit: `{run['head_sha']}` · [Full reports and logs]({link})\n"
@@ -173,8 +186,9 @@ def publish(api, repo, run):
         body += '\n🔴 Workflow failed or reports are incomplete. Inspect the linked logs before merging.\n'
     if len(body) > 60000:
         body = body[:59000] + f'\n\nDetails truncated; [view the complete workflow report]({link}).\n'
-    # Re-check the head immediately before writing; a newer commit invalidates this report.
-    if api.request(f"/repos/{repo}/pulls/{pr['number']}")['head']['sha'] != run['head_sha']:
+    # Re-check the head and target branch immediately before writing.
+    current = api.request(f"/repos/{repo}/pulls/{pr['number']}")
+    if current['head']['sha'] != run['head_sha'] or current['base']['ref'] != pr['base']['ref']:
         return False
     comments = api.pages(f"/repos/{repo}/issues/{pr['number']}/comments")
     existing = next((item for item in comments if item['user']['login'] == 'github-actions[bot]'

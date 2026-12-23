@@ -160,14 +160,19 @@ def compatibility(current, baseline):
     return None
 
 
-def download_baseline(branch, target, output):
-    runs = json.loads(subprocess.check_output([
+def download_baseline(branch, target, output, revision=None):
+    query = [
         'gh', 'run', 'list', '--workflow', 'hotpath.yml', '--branch', branch,
-        '--status', 'success', '--limit', '12', '--json', 'databaseId,event',
-    ], text=True))
+        '--status', 'success', '--limit', '12', '--json', 'databaseId,event,headBranch,headSha',
+    ]
+    if revision:
+        query.extend(['--commit', revision])
+    runs = json.loads(subprocess.check_output(query, text=True))
     artifact = f'hotpath-{target}'
     for candidate in runs:
         if candidate['event'] not in ('push', 'schedule', 'workflow_dispatch'):
+            continue
+        if candidate['headBranch'] != branch or (revision and candidate['headSha'] != revision):
             continue
         run_id = str(candidate['databaseId'])
         # Each download gets an empty directory, so a failed extraction cannot
@@ -182,7 +187,7 @@ def download_baseline(branch, target, output):
             Path(temporary).rename(output)
         print(f'Using {artifact} from {candidate["event"]} run {run_id}.', flush=True)
         return
-    print(f'No downloadable {artifact} baseline on {branch}.', flush=True)
+    print(f'No downloadable {artifact} baseline on {branch}' + (f' at {revision}.' if revision else '.'), flush=True)
 
 
 def cell(value):
@@ -219,7 +224,7 @@ def change(current, previous, rule):
     return {'current': current, 'baseline': previous, 'percent': percent, 'status': status}
 
 
-def assess(directory, baseline=None, rules=None):
+def assess(directory, baseline=None, rules=None, *, baseline_branch=None, expected_revision=None):
     rules = policy() if rules is None else rules
     rows = []
     for path in sorted(directory.glob('*.json')):
@@ -235,6 +240,8 @@ def assess(directory, baseline=None, rules=None):
             try:
                 previous = json.loads((baseline / path.name).read_text())
                 reason = compatibility(report, previous)
+                if reason is None and expected_revision and previous['provenance'].get('revision') != expected_revision:
+                    reason = 'baseline revision changed'
                 if reason is None:
                     validate(previous['native'], report['id'], report['iterations'], 'native')
                     validate(previous['callgrind'], report['id'], report['iterations'], 'callgrind')
@@ -254,7 +261,7 @@ def assess(directory, baseline=None, rules=None):
               for status in ('regression', 'improvement', 'stable', 'skipped')}
     return {'schema_version': 1, 'status': 'failed' if counts['regression'] or not rows
             else 'skipped' if counts['skipped'] == len(rows) else 'passed',
-            'policy': rules, 'counts': counts, 'rows': rows}
+            'policy': rules, 'counts': counts, 'rows': rows, 'baseline_branch': baseline_branch}
 
 
 STATUS = {'regression': '🔴 Regression', 'improvement': '🟢 Improvement',
@@ -277,10 +284,12 @@ def render(assessment):
              'skipped': '⚠️ Performance gate not evaluated'}[assessment['status']]
     lines = ['## ' + title, '',
              f"🔴 **{counts['regression']} regressed** · 🟢 **{counts['improvement']} improved** · "
-             f"⚪ **{counts['stable']} stable** · ⚠️ **{counts['skipped']} not compared**", '',
-             'Lower instructions and allocated bytes are better. ↑ = more work/memory; ↓ = less.', '',
-             '| Result | Benchmark | Instructions/op (base → head) | Change | B/op (base → head) | Change |',
-             '|---|---|---:|---|---:|---|']
+             f"⚪ **{counts['stable']} stable** · ⚠️ **{counts['skipped']} not compared**", '']
+    if assessment.get('baseline_branch'):
+        lines.extend([f"Baseline branch: `{cell(assessment['baseline_branch'])}`", ''])
+    lines.extend(['Lower instructions and allocated bytes are better. ↑ = more work/memory; ↓ = less.', '',
+                  '| Result | Benchmark | Instructions/op (base → head) | Change | B/op (base → head) | Change |',
+                  '|---|---|---:|---|---:|---|'])
     order = {'regression': 0, 'improvement': 1, 'skipped': 2, 'stable': 3}
     for row in sorted(assessment['rows'], key=lambda row: (order[row['status']], row['id'])):
         def value(key):
@@ -392,9 +401,12 @@ def main():
     gate = sub.add_parser('gate')
     gate.add_argument('directory', type=Path)
     gate.add_argument('--baseline', type=Path)
+    gate.add_argument('--baseline-branch')
+    gate.add_argument('--baseline-revision')
     gate.add_argument('--output', type=Path, required=True)
     baseline = sub.add_parser('download-baseline')
     baseline.add_argument('--branch', required=True)
+    baseline.add_argument('--revision')
     baseline.add_argument('--target', required=True)
     baseline.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -403,9 +415,10 @@ def main():
     elif args.command == 'run':
         run(args)
     elif args.command == 'download-baseline':
-        download_baseline(args.branch, args.target, args.output)
+        download_baseline(args.branch, args.target, args.output, args.revision)
     elif args.command == 'gate':
-        result = assess(args.directory, args.baseline)
+        result = assess(args.directory, args.baseline, baseline_branch=args.baseline_branch,
+                        expected_revision=args.baseline_revision)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2) + '\n')
         print(render(result))
