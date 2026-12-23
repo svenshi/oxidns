@@ -365,6 +365,46 @@ fn count_eviction_never_reuses_record_ids() {
 }
 
 #[test]
+fn startup_preserves_legacy_record_ids_before_cleanup() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let t = table_names("legacy_record_ids");
+    create_schema(&mut conn, &t).unwrap();
+    for created_at_ms in [2, 1] {
+        let mut row = sample_record_row();
+        row.created_at_ms = created_at_ms;
+        write(&mut conn, &t, &[PreparedRecord::new(row, vec![]).unwrap()]);
+    }
+    // Reproduce a legacy v2 database without the newly maintained metadata.
+    conn.execute(
+        &format!("DELETE FROM {} WHERE key <> 'schema_revision'", t.meta),
+        [],
+    )
+    .unwrap();
+
+    initialize_record_metadata(&mut conn, &t).unwrap();
+    assert_eq!(load_record_count(&conn, &t).unwrap(), 2);
+    assert_eq!(
+        delete_batch(&mut conn, &t, CleanupScope::Oldest(1)).unwrap(),
+        1
+    );
+    let mut row = sample_record_row();
+    row.created_at_ms = 3;
+    let ids = write(&mut conn, &t, &[PreparedRecord::new(row, vec![]).unwrap()]);
+    assert_eq!(ids, vec![3]);
+
+    // Reopening an empty database must also preserve the previous high-water
+    // mark.
+    delete_batch(&mut conn, &t, CleanupScope::All).unwrap();
+    initialize_record_metadata(&mut conn, &t).unwrap();
+    let ids = write(
+        &mut conn,
+        &t,
+        &[PreparedRecord::new(sample_record_row(), vec![]).unwrap()],
+    );
+    assert_eq!(ids, vec![4]);
+}
+
+#[test]
 fn size_retention_cleanup_trims_to_limit_and_keeps_newest() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("size-retention.db");

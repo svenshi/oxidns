@@ -238,23 +238,7 @@ impl<'a> Inserts<'a> {
     }
 }
 
-pub(super) fn insert_batch(
-    tx: &Transaction<'_>,
-    tables: &TableNames,
-    prepared: &[PreparedRecord],
-) -> Result<Vec<i64>> {
-    if prepared.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut sql = Inserts::new(tx, tables)?;
-    let mut cache = BatchCache::default();
-    let mut ids = Vec::with_capacity(prepared.len());
-    // Monotonic per-tag id high-water mark. Never derive ids from
-    // `max(rowid)`: count-based eviction / expiry / clear can lower it and
-    // SQLite would then reuse ids for unrelated records. `last_record_id`
-    // (persisted in `meta`, updated in this same transaction) remembers every
-    // id ever handed out; `max(rowid)` covers pre-existing tables that have no
-    // `last_record_id` yet.
+fn load_last_record_id(tx: &Transaction<'_>, tables: &TableNames) -> Result<i64> {
     let meta_last_id: i64 = tx
         .query_row(
             &format!("SELECT value FROM {} WHERE key=?1", tables.meta),
@@ -269,7 +253,40 @@ pub(super) fn insert_batch(
         [],
         |row| row.get(0),
     )?;
-    let mut last_assigned_id = meta_last_id.max(table_max_id);
+    // Older binaries can leave the saved high-water mark behind the table.
+    Ok(meta_last_id.max(table_max_id))
+}
+
+fn write_last_record_id(tx: &Transaction<'_>, tables: &TableNames, id: i64) -> Result<()> {
+    tx.execute(
+        &format!(
+            "INSERT INTO {} (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            tables.meta
+        ),
+        params![LAST_RECORD_ID_KEY, id.to_string()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn initialize_last_record_id(tx: &Transaction<'_>, tables: &TableNames) -> Result<()> {
+    // Preserve existing IDs before the first cleanup can delete the maximum
+    // row.
+    let id = load_last_record_id(tx, tables)?;
+    write_last_record_id(tx, tables, id)
+}
+
+pub(super) fn insert_batch(
+    tx: &Transaction<'_>,
+    tables: &TableNames,
+    prepared: &[PreparedRecord],
+) -> Result<Vec<i64>> {
+    if prepared.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sql = Inserts::new(tx, tables)?;
+    let mut cache = BatchCache::default();
+    let mut ids = Vec::with_capacity(prepared.len());
+    let mut last_assigned_id = load_last_record_id(tx, tables)?;
     for p in prepared {
         let trace_id = match cache.traces.get(&p.trace_fingerprint).and_then(|items| {
             items
@@ -392,13 +409,7 @@ pub(super) fn insert_batch(
         ])?;
         ids.push(record_id);
     }
-    tx.execute(
-        &format!(
-            "INSERT INTO {} (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            tables.meta
-        ),
-        params![LAST_RECORD_ID_KEY, last_assigned_id.to_string()],
-    )?;
+    write_last_record_id(tx, tables, last_assigned_id)?;
     let inserted = i64::try_from(prepared.len()).unwrap_or(i64::MAX);
     adjust_record_count(tx, tables, inserted)?;
     Ok(ids)

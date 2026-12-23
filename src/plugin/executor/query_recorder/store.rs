@@ -26,8 +26,8 @@ use super::model::{
     TimeseriesResponse, TopBucketRow, TopBucketsResponse, TopQuery,
 };
 use super::persistence::{
-    PreparedRecord, RECORD_COLUMNS, RECORD_COUNT_KEY, StoredRecord, assemble_records, insert_batch,
-    load_steps, prepare_pending,
+    PreparedRecord, RECORD_COLUMNS, RECORD_COUNT_KEY, StoredRecord, assemble_records,
+    initialize_last_record_id, insert_batch, load_steps, prepare_pending,
 };
 pub(super) use super::schema::create_schema;
 use crate::infra::error::{DnsError, Result};
@@ -135,11 +135,9 @@ pub(super) fn run_writer_thread(
     rx: Receiver<WriterCommand>,
     mut conn: Connection,
 ) -> Result<()> {
-    // Seed the maintained count once. Legacy tables without the key are
-    // repaired with a single COUNT(*) here, never again per flush.
     {
         let _access = context.database_coordinator.write_access()?;
-        ensure_record_count(&mut conn, &context.tables)?;
+        initialize_record_metadata(&mut conn, &context.tables)?;
     }
     let mut pending = Vec::with_capacity(context.batch_size);
     loop {
@@ -212,10 +210,9 @@ fn flush_pending_coordinated(
     context: &WriterThreadContext,
 ) -> Result<()> {
     let prepared = prepare_pending(pending)?;
-    // Size enforcement only needs to react to growth: the record count can
-    // only exceed the limit through writes, so idle flushes skip the count.
-    // Keep the count so enforcement can run enough delete batches for the
-    // whole write batch, even when batch_size > CLEANUP_BATCH_SIZE.
+    // React to newly written records; periodic cleanup handles any remaining
+    // overflow when there are no writes. Track the batch length so inline
+    // deletion can keep pace even when batch_size > CLEANUP_BATCH_SIZE.
     let wrote_records = prepared.len();
     {
         let _access = context.database_coordinator.read_access()?;
@@ -292,7 +289,7 @@ pub(super) enum CleanupScope {
     OlderThan(i64),
     /// The oldest N records regardless of age (count-based retention). The
     /// per-batch limit is clamped to `CLEANUP_BATCH_SIZE`. N comes from the
-    /// maintained `record_count` high-water, not a `COUNT(*)` scan, so large
+    /// maintained `record_count`, avoiding a `COUNT(*)` scan, so large
     /// caps never materialize the retained ID set.
     Oldest(usize),
     /// Every record (manual clear).
@@ -300,8 +297,8 @@ pub(super) enum CleanupScope {
 }
 
 // Persisted record count, maintained incrementally by insert_batch and
-// delete_batch. A one-time repair via COUNT(*) covers legacy tables / missing
-// or corrupted values; afterwards retention checks are O(1) per batch.
+// delete_batch. Reconcile it once at startup so older binaries can write to the
+// same schema; afterwards retention checks are O(1) per batch.
 fn write_record_count(tx: &Transaction<'_>, tables: &TableNames, count: i64) -> Result<()> {
     tx.execute(
         &format!(
@@ -341,12 +338,6 @@ fn load_record_count(conn: &Connection, tables: &TableNames) -> Result<i64> {
     count_records_in_table(conn, tables)
 }
 
-fn repair_record_count(tx: &Transaction<'_>, tables: &TableNames) -> Result<i64> {
-    let count = load_record_count(tx, tables)?;
-    write_record_count(tx, tables, count)?;
-    Ok(count)
-}
-
 pub(super) fn adjust_record_count(
     tx: &Transaction<'_>,
     tables: &TableNames,
@@ -363,11 +354,13 @@ pub(super) fn adjust_record_count(
     write_record_count(tx, tables, next)
 }
 
-pub(super) fn ensure_record_count(conn: &mut Connection, tables: &TableNames) -> Result<i64> {
+fn initialize_record_metadata(conn: &mut Connection, tables: &TableNames) -> Result<()> {
     let tx = conn.transaction()?;
-    let count = repair_record_count(&tx, tables)?;
+    let count = count_records_in_table(&tx, tables)?;
+    write_record_count(&tx, tables, count)?;
+    initialize_last_record_id(&tx, tables)?;
     tx.commit()?;
-    Ok(count)
+    Ok(())
 }
 
 // Clamp an i64 count difference to a bounded batch size without overflow.
@@ -483,15 +476,13 @@ fn run_cleanup(
     })
 }
 
-// Writer-thread inline enforcement: keeps the persisted record count at
-// `retention_size` between periodic cleanups so flash-constrained hosts can
-// bound disk usage below one `cleanup_interval_hours` window regardless of
-// traffic rate. Deliberately bounded work: each flush removes at most as many
-// delete batches as its writes need (`ceil(wrote_records /
+// Writer-thread inline enforcement maintains `retention_size` once the database
+// is within the limit. Deliberately bounded work: each flush removes at most as
+// many delete batches as its writes need (`ceil(wrote_records /
 // CLEANUP_BATCH_SIZE)`), no space reclaim (the periodic cleanup owns VACUUM),
-// and failures only log so record writing continues. This keeps the cap
-// effective when batch_size exceeds CLEANUP_BATCH_SIZE instead of letting the
-// excess grow until the periodic cleanup runs.
+// and failures only log so record writing continues. Periodic cleanup also
+// drains any pre-existing overflow left by lowering the cap or failed
+// deletions.
 //
 // Each deletion batch takes the exclusive `write_access` and releases it
 // before the next batch. This is required for correctness: reader operations

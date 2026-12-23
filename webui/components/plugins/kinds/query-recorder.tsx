@@ -87,7 +87,6 @@ import {
   apiHeaders,
   apiUrl,
   clearQueryRecorderHistory,
-  fetchQueryRecordDetail,
   fetchQueryRecorderLatency,
   fetchQueryRecorderPluginStats,
   fetchQueryRecorderQtypeDistribution,
@@ -122,6 +121,10 @@ import { useI18n } from "@/lib/i18n/provider";
 import { WEBUI } from "@/lib/i18n/keys";
 import { DnsRecordDetailDialog } from "../dns-record-detail-dialog";
 import { QueryRecordFlowCanvas } from "../query-record-flow";
+import {
+  parseStreamRecord,
+  resolveQueryRecordDetail,
+} from "./query-recorder-detail";
 import {
   bucketRecordFilters,
   aggregationRecordFilters,
@@ -483,8 +486,7 @@ function QueryRecordsPanelInner({
   const openDetail = async (record: QueryRecordRow) => {
     setError(null);
     try {
-      const detail = await fetchQueryRecordDetail(tag, record.id);
-      setSelected(detail.record);
+      setSelected(await resolveQueryRecordDetail(tag, record));
     } catch (err) {
       setError(
         err instanceof Error
@@ -2951,27 +2953,6 @@ function parseSseErrorMessage(data: string, t: TFn) {
     // Fall through to the raw server payload preview.
   }
   return t(WEBUI.queryRecorder.streamErrorPrefix, { data: truncateText(data) });
-}
-
-function parseStreamRecord(data: string): QueryRecordDetail | null {
-  try {
-    const parsed = JSON.parse(data) as unknown;
-    return isQueryRecordDetail(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function isQueryRecordDetail(value: unknown): value is QueryRecordDetail {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Partial<QueryRecordDetail>;
-  return (
-    typeof record.id === "number" &&
-    typeof record.created_at_ms === "number" &&
-    typeof record.client_ip === "string" &&
-    Array.isArray(record.questions_json) &&
-    Array.isArray(record.steps)
-  );
 }
 
 function recordMatchesFilters(

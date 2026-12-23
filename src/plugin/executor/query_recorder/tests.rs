@@ -14,6 +14,7 @@ use super::model::{
     QueryRecordFilter, QueryRecordStatus, QueryRecorderConfig, TimeseriesBucket, TimeseriesQuery,
     TopQuery,
 };
+use super::persistence::RECORD_COUNT_KEY;
 use super::store::{
     create_schema, load_latency_summary, load_plugin_stats, load_qtype_distribution,
     load_rcode_distribution, load_timeseries, load_top_clients, load_top_qnames,
@@ -653,6 +654,64 @@ async fn test_query_recorder_retention_size_keeps_pace_with_large_batch() {
     assert_eq!(persisted_count(), 10);
 
     plugin.destroy().await.unwrap();
+}
+
+#[tokio::test]
+async fn test_query_recorder_reconciles_record_count_on_restart() {
+    for (actual, stale, expected) in [(0, 12, 1), (22, 2, 10)] {
+        let temp = NamedTempFile::new().unwrap();
+        let tag = format!("stale_count_{actual}");
+        let mut config =
+            resolve_config(Some(recorder_config(&temp.path().display().to_string()))).unwrap();
+
+        let mut plugin = QueryRecorder::new(tag.clone(), config.clone());
+        plugin.init_for_test().await.unwrap();
+        let backend = plugin.backend.as_ref().unwrap();
+        seed_bulk_records(backend, actual).await;
+        plugin.destroy().await.unwrap();
+        drop(plugin);
+
+        // Older binaries can change the records without updating the persisted
+        // count.
+        let tables = table_names(&tag);
+        {
+            let conn = open_writer_database(temp.path()).unwrap();
+            assert_eq!(
+                conn.execute(
+                    &format!("UPDATE {} SET value=?1 WHERE key=?2", tables.meta),
+                    rusqlite::params![stale.to_string(), RECORD_COUNT_KEY],
+                )
+                .unwrap(),
+                1
+            );
+        }
+
+        config.retention_size = Some(10);
+        let mut plugin = QueryRecorder::new(tag, config);
+        plugin.init_for_test().await.unwrap();
+        let backend = plugin.backend.as_ref().unwrap();
+        seed_bulk_records(backend, 1).await;
+
+        let conn = open_reader_database(temp.path()).unwrap();
+        let retained: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {}", tables.records),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let stored: String = conn
+            .query_row(
+                &format!("SELECT value FROM {} WHERE key=?1", tables.meta),
+                [RECORD_COUNT_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained, expected);
+        assert_eq!(stored, expected.to_string());
+
+        plugin.destroy().await.unwrap();
+    }
 }
 
 #[tokio::test]
