@@ -224,6 +224,16 @@ def change(current, previous, rule):
     return {'current': current, 'baseline': previous, 'percent': percent, 'status': status}
 
 
+def assessment_status(counts, *, failed=False):
+    if failed or not any(counts.values()):
+        return 'failed'
+    if counts['regression']:
+        return 'regressed'
+    if counts['stable'] or counts['improvement']:
+        return 'passed'
+    return 'skipped'
+
+
 def assess(directory, baseline=None, rules=None, *, baseline_branch=None, expected_revision=None):
     rules = policy() if rules is None else rules
     rows = []
@@ -259,8 +269,7 @@ def assess(directory, baseline=None, rules=None, *, baseline_branch=None, expect
                      'revision': report['provenance'].get('revision'), 'baseline_revision': baseline_revision})
     counts = {status: sum(row['status'] == status for row in rows)
               for status in ('regression', 'improvement', 'stable', 'skipped')}
-    return {'schema_version': 1, 'status': 'failed' if counts['regression'] or not rows
-            else 'skipped' if counts['skipped'] == len(rows) else 'passed',
+    return {'schema_version': 1, 'status': assessment_status(counts),
             'policy': rules, 'counts': counts, 'rows': rows, 'baseline_branch': baseline_branch}
 
 
@@ -281,6 +290,7 @@ def delta_text(item):
 def render(assessment):
     counts = assessment['counts']
     title = {'failed': '🔴 Performance gate failed', 'passed': '✅ Performance gate passed',
+             'regressed': '⚠️ Performance regressions detected',
              'skipped': '⚠️ Performance gate not evaluated'}[assessment['status']]
     lines = ['## ' + title, '',
              f"🔴 **{counts['regression']} regressed** · 🟢 **{counts['improvement']} improved** · "
@@ -308,7 +318,7 @@ def render(assessment):
     lines.extend(['', '<details><summary>Native timing (diagnostic only)</summary>', '',
                   '| Benchmark | ns/op |', '|---|---:|'])
     lines.extend(f"| {cell(row['id'])} | {row['metrics']['ns_per_op']:.2f} |" for row in assessment['rows'])
-    lines.extend(['', '</details>', '', 'Gate thresholds (both percent and absolute increases must be exceeded):'])
+    lines.extend(['', '</details>', '', 'Advisory regression thresholds (both percent and absolute increases must be exceeded):'])
     for key, rule in assessment['policy'].items():
         lines.append(f"- {key}: >{rule['percent']:g}% and >{rule['absolute']:g}/op.")
     revisions = sorted({row['baseline_revision'] for row in assessment['rows'] if row['baseline_revision']})

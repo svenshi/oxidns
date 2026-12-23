@@ -90,28 +90,30 @@ Native-only cases show their current timing/allocation values without an
 instruction delta. Raw reports remain inspectable when comparison is skipped.
 
 Regression thresholds are hardcoded in `policy()` in
-[the report script](../.github/scripts/hotpath.py); no policy file is needed. It gates per-operation instruction and cumulative allocation
-increases. Both a relative percentage and an absolute floor must be exceeded;
-equality is within the limit. A zero baseline is judged by the absolute floor.
-The same thresholds distinguish significant improvements. Current defaults are
-3% for instructions, and 20% plus 16 B/op for allocations. Review threshold
-changes in the script like workflow changes. Timing is diagnostic only and
-never fails the gate.
+[the report script](../.github/scripts/hotpath.py) and classify per-operation
+instruction and cumulative allocation increases. Both a relative percentage
+and an absolute floor must be exceeded; equality is within the limit. A zero
+baseline is judged by the absolute floor. The same thresholds distinguish
+significant improvements. Current defaults are 3% for instructions, and 20%
+plus 16 B/op for allocations. Review threshold changes in the script like
+workflow changes. Timing is diagnostic only.
 
 The visual report follows the structure of the [official hotpath PR example](https://github.com/hotpath-rs/hotpath/pull/764#issuecomment-6430183334):
 a verdict and counts first, the baseline branch, baseline → head values with
 percentages, and folded related metrics. 🔴 ↑ means a regression beyond policy;
 🟢 ↓ is a significant improvement; ⚪ shows changes within limits; ⚠️ means no valid comparison.
-Regressions appear first. One regressed metric fails a case even if another
-metric improves. An empty report set fails; missing or incompatible baselines
-are explicitly skipped so the initial baseline can be established.
+Regressions appear first. One regressed metric marks the case as a regression
+even if another metric improves. An empty report set fails; missing or
+incompatible baselines are explicitly skipped so the initial baseline can be
+established.
 
-`Performance gate` is the stable aggregate PR check. Any benchmark, report
-validation, or threshold failure makes it fail, while JSON artifacts and the
-Summary are preserved. PR workflows run even for docs-only changes so a required
-check does not remain pending due to path filters. To block merges, make
-`Performance gate` required in repository branch protection/rulesets; committing
-a workflow alone does not change those repository settings.
+`Performance gate` is the stable aggregate PR check. Benchmark execution and
+report validation failures make it fail. A successful measurement with
+performance regressions passes the check and reports the regressions in the
+JSON artifacts, Summary, and PR comment. PR workflows run even for docs-only
+changes so a required check does not remain pending due to path filters. The
+check can be made required in repository branch protection/rulesets to require
+successful benchmark execution and report validation before merging.
 
 [`hotpath-comment.yml`](../.github/workflows/hotpath-comment.yml) triggers on
 completion, including failed runs, and checks out only its trusted default-branch
@@ -146,7 +148,7 @@ HOTPATH_PROFILE=dev python3 .github/scripts/hotpath.py run \
 python3 .github/scripts/hotpath.py summary /tmp/oxidns-reports \
   --baseline /tmp/oxidns-baseline
 
-# Evaluate policy and save a machine-readable result (exit 1 on regression).
+# Evaluate policy and save a machine-readable result (nonzero on execution or report failure).
 python3 .github/scripts/hotpath.py gate /tmp/oxidns-reports \
   --baseline /tmp/oxidns-baseline --output /tmp/oxidns-gate/result.json
 

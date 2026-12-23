@@ -98,7 +98,9 @@ class CommentTest(unittest.TestCase):
         self.assertTrue(comment.publish(api, 'owner/repo', api.run))
         path, method, data = api.writes[0]
         self.assertEqual((path, method), ('/repos/owner/repo/issues/7/comments', 'POST'))
-        self.assertIn('🔴 Performance gate failed', data['body'])
+        self.assertIn('⚠️ Performance regressions detected', data['body'])
+        self.assertIn('🔴 ↑ +10.00%', data['body'])
+        self.assertNotIn('Workflow failed or reports are incomplete', data['body'])
         self.assertNotIn('@everyone', data['body'])
         self.assertIn('Full reports and logs', data['body'])
         self.assertIn('Baseline branch: `v1.8.0`', data['body'])
@@ -148,6 +150,14 @@ class CommentTest(unittest.TestCase):
         api.payload = b'not a zip'
         comment.publish(api, 'owner/repo', api.run)
         self.assertIn('🔴 Performance gate failed', api.writes[0][2]['body'])
+        self.assertIn('reports are incomplete', api.writes[0][2]['body'])
+
+    def test_failed_workflow_reports_regressions_and_execution_failure(self):
+        api = FakeGitHub()
+        api.run['conclusion'] = 'failure'
+        comment.publish(api, 'owner/repo', api.run)
+        self.assertIn('🔴 Performance gate failed', api.writes[0][2]['body'])
+        self.assertIn('🔴 ↑ +10.00%', api.writes[0][2]['body'])
         self.assertIn('reports are incomplete', api.writes[0][2]['body'])
 
     def test_cross_host_redirect_drops_token(self):

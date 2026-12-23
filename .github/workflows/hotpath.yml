@@ -132,7 +132,7 @@ jobs:
         run: |
           python3 .github/scripts/hotpath.py run \
             --target "$BENCH_TARGET" --tier "$TIER" --output "$RUNNER_TEMP/hotpath-reports"
-      - name: Evaluate performance gate
+      - name: Evaluate performance report
         if: always()
         run: |
           reports="$RUNNER_TEMP/hotpath-reports"
@@ -172,7 +172,7 @@ jobs:
     needs: [catalog, benchmark]
     runs-on: ubuntu-latest
     steps:
-      - name: Require successful benchmark and regression checks
+      - name: Require successful benchmark and report checks
         env:
           CATALOG_RESULT: ${{ needs.catalog.result }}
           BENCHMARK_RESULT: ${{ needs.benchmark.result }}

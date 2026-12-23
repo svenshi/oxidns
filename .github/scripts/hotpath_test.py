@@ -224,7 +224,7 @@ class GateTest(unittest.TestCase):
             changed['native']['functions_alloc']['data'][0]['total'] = '0 B'
             (current / 'case.json').write_text(json.dumps(changed))
             assessment = hotpath.assess(current, baseline)
-            self.assertEqual(assessment['status'], 'failed')
+            self.assertEqual(assessment['status'], 'regressed')
             self.assertEqual(assessment['counts']['regression'], 1)
             summary = hotpath.render(assessment)
             self.assertIn('🔴 ↑ +100.00%', summary)
@@ -240,7 +240,7 @@ class GateTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hotpath.validate_policy(rules)
 
-    def test_cli_exits_nonzero_but_preserves_report_on_regression(self):
+    def test_cli_succeeds_and_preserves_report_on_regression(self):
         import subprocess
         import sys
         with tempfile.TemporaryDirectory() as temporary:
@@ -257,9 +257,30 @@ class GateTest(unittest.TestCase):
             result = subprocess.run([sys.executable, hotpath.__file__, 'gate', str(head),
                                      '--baseline', str(base), '--output', str(output)],
                                     text=True, capture_output=True)
-            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            assessment = json.loads(output.read_text())
+            self.assertEqual(assessment['status'], 'regressed')
+            self.assertEqual(assessment['counts']['regression'], 1)
+            self.assertIn('⚠️ Performance regressions detected', result.stdout)
+            self.assertIn('🔴 ↑ +100.00%', result.stdout)
+
+    def test_cli_fails_on_missing_or_invalid_current_reports(self):
+        import sys
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            head = root / 'head'
+            head.mkdir()
+            output = root / 'gate/result.json'
+            command = [sys.executable, hotpath.__file__, 'gate', str(head), '--output', str(output)]
+            result = subprocess.run(command, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
             self.assertEqual(json.loads(output.read_text())['status'], 'failed')
-            self.assertIn('🔴 Performance gate failed', result.stdout)
+            invalid = combined()
+            invalid['native']['functions_timing']['data'][1]['calls'] = 0
+            (head / 'case.json').write_text(json.dumps(invalid))
+            result = subprocess.run(command, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('incomplete or sampled routine measurements', result.stderr)
 
 
 class BaselineDownloadTest(unittest.TestCase):

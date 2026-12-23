@@ -175,8 +175,8 @@ def publish(api, repo, run):
             return False
     counts = {status: sum(row['status'] == status for row in rows)
               for status in ('regression', 'improvement', 'stable', 'skipped')}
-    failed = run['conclusion'] != 'success' or problems or not rows or counts['regression']
-    result = {'status': 'failed' if failed else 'skipped' if counts['skipped'] == len(rows) else 'passed',
+    failed = run['conclusion'] != 'success' or problems or not rows
+    result = {'status': hotpath.assessment_status(counts, failed=failed),
               'counts': counts, 'rows': rows, 'policy': rules or hotpath.policy(),
               'baseline_branch': baseline_branch}
     link = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run['id']}"
