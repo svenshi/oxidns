@@ -119,14 +119,28 @@ pub(super) fn dump_cache_to_bytes(cache_map: &CacheMap) -> Result<Vec<u8>> {
         });
     }
 
-    Ok(wincode::serialize(&entries)?)
+    serialize_entries(&entries)
 }
 
+/// Encode the whole dump. wincode's default 4 MiB preallocation limit guards
+/// against untrusted lengths, but these entries are already in memory, so the
+/// dump size is bounded by the configured cache size instead.
+fn serialize_entries(entries: &[PersistedCacheEntry]) -> Result<Vec<u8>> {
+    let config = wincode::config::Configuration::default().disable_preallocation_size_limit();
+    Ok(wincode::config::serialize(entries, config)?)
+}
+
+/// Decode entries one at a time instead of as a single `Vec`. A dump of any
+/// size can be loaded, while wincode's default limit still applies to each
+/// entry and a corrupt entry count cannot trigger a huge allocation.
 fn parse_persisted_entries(data: &[u8]) -> Option<Vec<PersistedCacheEntry>> {
-    if let Ok(entries) = wincode::deserialize::<Vec<PersistedCacheEntry>>(data) {
-        return Some(entries);
+    let mut reader = data;
+    let count: u64 = wincode::deserialize_from(&mut reader).ok()?;
+    let mut entries = Vec::new();
+    for _ in 0..count {
+        entries.push(wincode::deserialize_from(&mut reader).ok()?);
     }
-    None
+    Some(entries)
 }
 
 fn to_cache_key(entry: &PersistedCacheEntry, ecs_in_key: bool) -> Option<CacheKey> {
@@ -451,6 +465,46 @@ mod tests {
         let parsed = parse_persisted_entries(b"not a valid cache dump");
 
         assert!(parsed.is_none());
+    }
+
+    #[test]
+    fn test_entries_above_wincode_default_limit_round_trip() {
+        // Needs more than wincode's default 4 MiB preallocation limit.
+        let count = 50_000;
+        let entries: Vec<_> = (0..count)
+            .map(|i| PersistedCacheEntry {
+                domain: format!("host{i}.example.com."),
+                ..make_entry()
+            })
+            .collect();
+        assert!(count * size_of::<PersistedCacheEntry>() > 4 * 1024 * 1024);
+
+        let data = serialize_entries(&entries).expect("large dump should serialize");
+        let parsed = parse_persisted_entries(&data).expect("large dump should deserialize");
+
+        assert_eq!(parsed.len(), count);
+        assert_eq!(parsed[0].domain, "host0.example.com.");
+        assert_eq!(parsed[count - 1].domain, "host49999.example.com.");
+        assert_eq!(parsed[count - 1].remaining_ttl_ms, 30_000);
+    }
+
+    #[test]
+    fn test_dump_format_matches_plain_wincode_vec() {
+        let entries = vec![make_entry(), make_entry()];
+
+        // Dumps written by earlier releases must stay loadable, and vice versa.
+        let old = wincode::serialize(&entries).expect("entries should serialize");
+        assert_eq!(serialize_entries(&entries).unwrap(), old);
+        assert_eq!(parse_persisted_entries(&old).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn test_parse_persisted_entries_rejects_corrupt_count_and_truncation() {
+        let mut data = serialize_entries(&[make_entry()]).unwrap();
+        assert!(parse_persisted_entries(&data[..data.len() - 1]).is_none());
+
+        data[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(parse_persisted_entries(&data).is_none());
     }
 
     #[test]
