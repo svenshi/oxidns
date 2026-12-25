@@ -7353,6 +7353,74 @@ async fn test_edns_filter_upstream_scopes_and_composition() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_fallback_rcodes_configuration_and_execution() -> Result<()> {
+    for (field, primary, secondary, expected) in [
+        ("", "SERVFAIL", "NOERROR", Rcode::ServFail),
+        (
+            "fallback_rcodes: []",
+            "SERVFAIL",
+            "NOERROR",
+            Rcode::ServFail,
+        ),
+        (
+            "fallback_rcodes: [2, rEfUsEd]",
+            "SERVFAIL",
+            "NXDOMAIN",
+            Rcode::NXDomain,
+        ),
+        (
+            "fallback_rcodes: [2, rEfUsEd]",
+            "REFUSED",
+            "NOERROR",
+            Rcode::NoError,
+        ),
+        (
+            "fallback_rcodes: [sErVfAiL]",
+            "NXDOMAIN",
+            "NOERROR",
+            Rcode::NXDomain,
+        ),
+        (
+            "fallback_rcodes: [SERVFAIL]",
+            "SERVFAIL",
+            "SERVFAIL",
+            Rcode::ServFail,
+        ),
+    ] {
+        let yaml = format!(
+            r#"
+plugins:
+  - tag: primary
+    type: sequence
+    args:
+      - exec: reject {primary}
+  - tag: secondary
+    type: sequence
+    args:
+      - exec: reject {secondary}
+  - tag: fb
+    type: fallback
+    args:
+      primary: primary
+      secondary: secondary
+      threshold: 60000
+      {field}
+"#
+        );
+        let runtime = plugin::init(parse_config(&yaml)?).await?;
+        let fallback = runtime.get_plugin("fb").unwrap().to_executor();
+        let mut context = make_context(runtime.clone(), "rcode-fallback.test.");
+        let result = timeout(Duration::from_secs(2), fallback.execute(&mut context))
+            .await
+            .map_err(|_| DnsError::runtime("rcode fallback test timed out"))?;
+        assert_eq!(result?, ExecStep::Next);
+        assert_eq!(context.response().unwrap().rcode(), expected);
+        runtime.destroy().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_forward_drops_bogus_answer_and_falls_back() -> Result<()> {
     let bogus_socket = UdpSocket::bind("127.0.0.1:0").await?;
     let bogus_addr = bogus_socket.local_addr()?;

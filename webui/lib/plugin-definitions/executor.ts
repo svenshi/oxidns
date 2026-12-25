@@ -595,7 +595,8 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
       },
       metricHelp: {
         fallback_primary_total: "主执行器被调用的总次数。",
-        fallback_primary_error_total: "主执行器未能产生响应的总次数。",
+        fallback_primary_error_total:
+          "主执行器未能产生可接受响应的总次数（包含命中回退响应码）。",
         fallback_secondary_total: "备用执行器被调用的总次数。",
       },
       cardPriority: [
@@ -627,6 +628,16 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
         label: "接管阈值(ms)",
         type: "number",
         default: 500,
+      },
+      {
+        ...stringArrayField(
+          "fallback_rcodes",
+          "回退响应码",
+          "SERVFAIL\n5",
+          false,
+          "主路径返回任一指定 RCODE 时立即切换到备用路径；支持数字及大小写不敏感的英文名称。空数组不按 RCODE 回退。",
+        ),
+        default: [],
       },
       {
         key: "always_standby",
