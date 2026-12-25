@@ -69,9 +69,10 @@ hashes, feature selection, profile, compiler, platform, and profiler versions.
 PRs compare their head against the target branch (`base.ref`) at the exact
 base commit (`base.sha`) recorded in the PR event. For each benchmark target,
 the workflow first looks for a downloadable artifact from a successful push,
-scheduled, or manually dispatched run at that branch and commit. If no such
-artifact is available, it checks out the base commit separately and measures
-it in the same job, saving the base reports as a separate artifact. Only
+scheduled, or manually dispatched run at that branch and commit. Hotpath
+uses the same stable Rust channel as the release workflow. If no artifact
+matches the installed compiler, the job checks out the base commit and
+measures it with that compiler, saving the base reports separately. Only
 reports from that branch and commit qualify as the PR baseline. Editing a PR,
 including retargeting it, triggers a new run.
 
