@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::model::{PendingRecord, QuestionJson, RecordDetail, RecordRow, StepJson, TableNames};
 use super::payload::EncodedPayload;
+use super::store::adjust_record_count;
 use crate::infra::error::{DnsError, Result};
 
 #[derive(Debug)]
@@ -204,6 +205,15 @@ struct BatchCache<'a> {
     questions: HashMap<[u8; 32], Vec<(&'a str, i64)>>,
 }
 
+/// `meta` key holding the highest record id ever assigned (monotonic; ids are
+/// never reused across eviction, expiry, or clear, unlike SQLite's default
+/// `max(rowid)+1`, which reuses ids once the current max row is deleted).
+const LAST_RECORD_ID_KEY: &str = "last_record_id";
+
+/// `meta` key holding the persisted record count. Kept in sync by every
+/// insert/delete so retention enforcement needs no `COUNT(*)` scan.
+pub(super) const RECORD_COUNT_KEY: &str = "record_count";
+
 struct Inserts<'a> {
     record: CachedStatement<'a>,
     trace: CachedStatement<'a>,
@@ -217,7 +227,7 @@ struct Inserts<'a> {
 impl<'a> Inserts<'a> {
     fn new(conn: &'a Connection, t: &TableNames) -> Result<Self> {
         Ok(Self {
-            record: conn.prepare_cached(&format!("INSERT INTO {} (created_at_ms, elapsed_ms, request_id, client_ip, req_rd, req_cd, req_ad, req_opcode, error, has_response, rcode, resp_aa, resp_tc, resp_ra, resp_ad, resp_cd, answer_count, authority_count, additional_count, trace_id, question_set_id, payload_version, payload_codec, payload_raw_len, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.records))?,
+            record: conn.prepare_cached(&format!("INSERT INTO {} (created_at_ms, elapsed_ms, request_id, client_ip, req_rd, req_cd, req_ad, req_opcode, error, has_response, rcode, resp_aa, resp_tc, resp_ra, resp_ad, resp_cd, answer_count, authority_count, additional_count, trace_id, question_set_id, payload_version, payload_codec, payload_raw_len, payload, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.records))?,
             trace: conn.prepare_cached(&format!("INSERT INTO {} (fingerprint) VALUES (?1)", t.traces))?,
             step: conn.prepare_cached(&format!("INSERT INTO {} (trace_id,event_index,sequence_tag,node_index,kind,tag,outcome) VALUES (?,?,?,?,?,?,?)", t.trace_steps))?,
             question_set: conn.prepare_cached(&format!("INSERT INTO {} (fingerprint,questions_json) VALUES (?,?)", t.question_sets))?,
@@ -228,14 +238,55 @@ impl<'a> Inserts<'a> {
     }
 }
 
+fn load_last_record_id(tx: &Transaction<'_>, tables: &TableNames) -> Result<i64> {
+    let meta_last_id: i64 = tx
+        .query_row(
+            &format!("SELECT value FROM {} WHERE key=?1", tables.meta),
+            [LAST_RECORD_ID_KEY],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let table_max_id: i64 = tx.query_row(
+        &format!("SELECT COALESCE(MAX(id), 0) FROM {}", tables.records),
+        [],
+        |row| row.get(0),
+    )?;
+    // Older binaries can leave the saved high-water mark behind the table.
+    Ok(meta_last_id.max(table_max_id))
+}
+
+fn write_last_record_id(tx: &Transaction<'_>, tables: &TableNames, id: i64) -> Result<()> {
+    tx.execute(
+        &format!(
+            "INSERT INTO {} (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            tables.meta
+        ),
+        params![LAST_RECORD_ID_KEY, id.to_string()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn initialize_last_record_id(tx: &Transaction<'_>, tables: &TableNames) -> Result<()> {
+    // Preserve existing IDs before the first cleanup can delete the maximum
+    // row.
+    let id = load_last_record_id(tx, tables)?;
+    write_last_record_id(tx, tables, id)
+}
+
 pub(super) fn insert_batch(
     tx: &Transaction<'_>,
     tables: &TableNames,
     prepared: &[PreparedRecord],
 ) -> Result<Vec<i64>> {
+    if prepared.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut sql = Inserts::new(tx, tables)?;
     let mut cache = BatchCache::default();
     let mut ids = Vec::with_capacity(prepared.len());
+    let mut last_assigned_id = load_last_record_id(tx, tables)?;
     for p in prepared {
         let trace_id = match cache.traces.get(&p.trace_fingerprint).and_then(|items| {
             items
@@ -323,6 +374,10 @@ pub(super) fn insert_batch(
             }
         };
         let r = &p.detail.record;
+        let record_id = last_assigned_id
+            .checked_add(1)
+            .ok_or_else(|| DnsError::runtime("query_recorder record id exhausted"))?;
+        last_assigned_id = record_id;
         sql.record.execute(params![
             r.created_at_ms,
             i64::try_from(r.elapsed_ms)
@@ -350,9 +405,13 @@ pub(super) fn insert_batch(
             p.payload.codec,
             p.payload.raw_len,
             p.payload.data,
+            record_id,
         ])?;
-        ids.push(tx.last_insert_rowid());
+        ids.push(record_id);
     }
+    write_last_record_id(tx, tables, last_assigned_id)?;
+    let inserted = i64::try_from(prepared.len()).unwrap_or(i64::MAX);
+    adjust_record_count(tx, tables, inserted)?;
     Ok(ids)
 }
 
