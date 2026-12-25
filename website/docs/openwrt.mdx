@@ -28,7 +28,7 @@ curl -fsSL https://oxidns.org/install.sh | sh
 wget -O- https://oxidns.org/install.sh | sh
 ```
 
-脚本检测到 OpenWrt 后会从 [`luci-app-oxidns` Releases](https://github.com/svenshi/luci-app-oxidns/releases) 读取最新包，按系统包管理器选择 `.ipk` 或 `.apk`，安装 `luci-app-oxidns` 和可选简体中文语言包，并自动重启 `rpcd`。
+脚本检测到 OpenWrt 后会从 [`luci-app-oxidns` Releases](https://github.com/svenshi/luci-app-oxidns/releases) 读取最新包，按系统包管理器选择 `.ipk` 或 `.apk`，安装 `luci-app-oxidns` 和可选语言包（简体中文、俄语），并自动重启 `rpcd`。
 
 可用环境变量：
 
@@ -36,7 +36,7 @@ wget -O- https://oxidns.org/install.sh | sh
 | --- | --- |
 | `OXIDNS_OPENWRT_VERSION` | 指定 LuCI 插件 release 标签，默认 `latest` |
 | `OXIDNS_OPENWRT_REPO` | 指定 LuCI 插件仓库，默认 `svenshi/luci-app-oxidns` |
-| `OXIDNS_OPENWRT_I18N=0` | 跳过简体中文语言包 |
+| `OXIDNS_OPENWRT_I18N=0` | 跳过 LuCI 语言包 |
 | `OXIDNS_OPENWRT_INSTALL=0` | 在 OpenWrt 上禁用 LuCI 插件分支，强制走普通 Linux archive 安装 |
 
 ## 手动安装 LuCI 插件
@@ -47,6 +47,8 @@ wget -O- https://oxidns.org/install.sh | sh
 opkg install ./luci-app-oxidns_*.ipk
 # 可选：简体中文语言包
 opkg install ./luci-i18n-oxidns-zh-cn_*.ipk
+# 可选：俄语语言包
+opkg install ./luci-i18n-oxidns-ru_*.ipk
 ```
 
 在使用 `apk` 的 OpenWrt 系统上：
@@ -55,6 +57,8 @@ opkg install ./luci-i18n-oxidns-zh-cn_*.ipk
 apk add --allow-untrusted --no-network ./luci-app-oxidns_*.apk
 # 可选：简体中文语言包
 apk add --allow-untrusted --no-network ./luci-i18n-oxidns-zh-cn_*.apk
+# 可选：俄语语言包
+apk add --allow-untrusted --no-network ./luci-i18n-oxidns-ru_*.apk
 ```
 
 如果安装后菜单没有出现，重启 `rpcd`：

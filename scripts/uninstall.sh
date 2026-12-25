@@ -246,7 +246,9 @@ uninstall_openwrt() {
         openwrt_stop_service
     fi
 
-    openwrt_remove_package "$package_manager" "luci-i18n-oxidns-zh-cn"
+    for i18n_package in luci-i18n-oxidns-zh-cn luci-i18n-oxidns-ru; do
+        openwrt_remove_package "$package_manager" "$i18n_package"
+    done
     openwrt_remove_package "$package_manager" "luci-app-oxidns"
     restore_openwrt_uci_config "$uci_backup"
 
