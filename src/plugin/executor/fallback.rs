@@ -379,23 +379,11 @@ async fn run_executor(
     match executor.execute_with_next(&mut context, None).await {
         Ok(step) => {
             let has_response = context.response().is_some();
-            // SERVFAIL from the primary is a failed upstream result, not a
-            // usable response. Treat it like an executor error so the
-            // secondary path starts immediately. A secondary SERVFAIL is
-            // still returned as-is to avoid recursive fallback behavior.
-            let primary_servfail = source == "primary"
-                && context
-                    .response()
-                   .is_some_and(|response| response.rcode() == crate::proto::Rcode::ServFail);
-            let accepted_response = has_response && !primary_servfail;
-
             Outcome {
-                context: if accepted_response { Some(context) } else { None },
+                context: if has_response { Some(context) } else { None },
                 source,
                 no_response: !has_response,
-                error: if primary_servfail {
-                    Some("executor returned SERVFAIL".to_string())
-                } else if has_response {
+                error: if has_response {
                     None
                 } else {
                     Some(format!("executor returned {:?} without response", step))
