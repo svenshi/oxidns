@@ -61,7 +61,7 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 # Core data structures and utility crates
-ahash = "0.8.14"
+ahash = "=0.8.14"
 arc-swap = "1.9"
 bytes = "1.11"
 crossbeam-queue = "0.3"
