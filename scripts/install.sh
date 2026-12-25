@@ -206,15 +206,12 @@ install_openwrt_luci() {
     log "Installing ${openwrt_app_url##*/} with $openwrt_package_manager..."
     openwrt_install_package "$openwrt_package_manager" "$openwrt_app_pkg"
 
-    openwrt_i18n_url="$(openwrt_asset_url "$openwrt_release_json" "luci-i18n-oxidns-zh-cn" "$openwrt_package_ext")"
-    openwrt_install_i18n=0
     case "$OPENWRT_I18N" in
         auto|"")
-            [ -n "$openwrt_i18n_url" ] && openwrt_install_i18n=1
+            openwrt_install_i18n=auto
             ;;
         *)
             if is_truthy "$OPENWRT_I18N"; then
-                [ -n "$openwrt_i18n_url" ] || err "OXIDNS_OPENWRT_I18N=1 but luci-i18n-oxidns-zh-cn .$openwrt_package_ext asset was not found"
                 openwrt_install_i18n=1
             elif is_falsey "$OPENWRT_I18N"; then
                 openwrt_install_i18n=0
@@ -224,13 +221,22 @@ install_openwrt_luci() {
             ;;
     esac
 
-    if [ "$openwrt_install_i18n" = "1" ]; then
-        openwrt_i18n_pkg="$openwrt_tmp_dir/${openwrt_i18n_url##*/}"
-        log "Downloading ${openwrt_i18n_url##*/}..."
-        download "$openwrt_i18n_url" "$openwrt_i18n_pkg"
+    if [ "$openwrt_install_i18n" != "0" ]; then
+        openwrt_i18n_found=0
+        for openwrt_i18n_asset in luci-i18n-oxidns-zh-cn luci-i18n-oxidns-ru; do
+            openwrt_i18n_url="$(openwrt_asset_url "$openwrt_release_json" "$openwrt_i18n_asset" "$openwrt_package_ext")"
+            [ -n "$openwrt_i18n_url" ] || continue
+            openwrt_i18n_found=1
+            openwrt_i18n_pkg="$openwrt_tmp_dir/${openwrt_i18n_url##*/}"
+            log "Downloading ${openwrt_i18n_url##*/}..."
+            download "$openwrt_i18n_url" "$openwrt_i18n_pkg"
 
-        log "Installing ${openwrt_i18n_url##*/} with $openwrt_package_manager..."
-        openwrt_install_package "$openwrt_package_manager" "$openwrt_i18n_pkg"
+            log "Installing ${openwrt_i18n_url##*/} with $openwrt_package_manager..."
+            openwrt_install_package "$openwrt_package_manager" "$openwrt_i18n_pkg"
+        done
+        if [ "$openwrt_install_i18n" = "1" ] && [ "$openwrt_i18n_found" = "0" ]; then
+            err "OXIDNS_OPENWRT_I18N=1 but no luci-i18n-oxidns language package .$openwrt_package_ext asset was found"
+        fi
     fi
 
     if [ -x /etc/init.d/rpcd ]; then
