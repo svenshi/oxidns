@@ -4,8 +4,6 @@
  */
 
 // COMPLETE (webui namespace): 1054 of 1054 keys, all user-proofread (2026-12-08).
-// Not yet registered in lib/i18n/types.ts / index.ts: registration requires
-// ru-RU plugin-defined.ts and docs.ts, which are still pending translation.
 
 import { zhCNWebui } from "../zh-CN/webui";
 import type { LocaleResourceShape } from "../../types";
@@ -154,7 +152,8 @@ export const ruRUWebui = {
     metricsTitle: "Метрики среды выполнения",
     metricCount: "Метрик: {count}",
     cardBadge: "Карточка",
-    emptyConfigItems: "Элементов конфигурации пока нет. Нажмите ниже, чтобы добавить.",
+    emptyConfigItems:
+      "Элементов конфигурации пока нет. Нажмите ниже, чтобы добавить.",
     addConfigItem: "Добавить элемент конфигурации",
     selectPlaceholder: "Выбрать",
     examplePlaceholder: "Пример: {value}",
@@ -206,13 +205,15 @@ export const ruRUWebui = {
     matcherAlwaysTrueAction: "Зафиксировать на true",
     matcherModeActions: "Режим работы матчера во время выполнения",
     matcherRestoreAction: "Восстановить проверку",
-    matcherAlwaysFalseConfirmTitle: "Зафиксировать базовый результат {tag} на false?",
+    matcherAlwaysFalseConfirmTitle:
+      "Зафиксировать базовый результат {tag} на false?",
     matcherAlwaysFalseConfirmDescription:
       "Это пропускает внутренний предикат, действует только до перезапуска и не изменяет конфигурацию.",
     matcherAlwaysFalseImpact:
       "{positive} будет пропущен; {negative} сработает после инверсии.",
     matcherAlwaysFalseConfirmAction: "Подтвердить фиксацию на false",
-    matcherAlwaysTrueConfirmTitle: "Зафиксировать базовый результат {tag} на true?",
+    matcherAlwaysTrueConfirmTitle:
+      "Зафиксировать базовый результат {tag} на true?",
     matcherAlwaysTrueConfirmDescription:
       "Это пропускает внутренний предикат, может активировать ветки политики, ссылающиеся на него, и действует только до перезапуска.",
     matcherAlwaysTrueImpact:
@@ -223,7 +224,8 @@ export const ruRUWebui = {
     matcherControlLoading: "Загрузка состояния матчера во время выполнения",
     matcherControlUnavailable:
       "API состояния матчера недоступен; примените конфигурацию или проверьте версию бэкенда",
-    matcherControlFailed: "Не удалось обновить состояние матчера во время выполнения",
+    matcherControlFailed:
+      "Не удалось обновить состояние матчера во время выполнения",
     providerRuntimeControl: "Управление во время выполнения",
     providerReloadDescription:
       "Перечитать данные этого провайдера с его стартовой конфигурацией без пересборки других плагинов.",
@@ -232,7 +234,8 @@ export const ruRUWebui = {
     providerReloadPending: "Перезагрузка данных",
     providerReloadSuccess: "Данные успешно перезагружены",
     providerReloadFailed: "Перезагрузка не удалась",
-    providerReloadBusy: "Этот провайдер уже перезагружается; попробуйте через некоторое время",
+    providerReloadBusy:
+      "Этот провайдер уже перезагружается; попробуйте через некоторое время",
     providerReloadNotApplied: "Сначала примените текущую конфигурацию",
     providerReloadSkipped: "Этот провайдер не используется во время выполнения",
     providerReloadUnavailable: "Недоступно в автономном режиме",
@@ -282,7 +285,8 @@ export const ruRUWebui = {
   pluginDelete: {
     cannotCheckDeps: "Не удаётся проверить зависимости плагина",
     deleteFailed: "Удаление не удалось",
-    configErrorTooltip: "В конфигурации есть ошибки — нажмите, чтобы узнать причину",
+    configErrorTooltip:
+      "В конфигурации есть ошибки — нажмите, чтобы узнать причину",
     busyTooltip: "Выполняется операция с конфигурацией",
     deleteTooltip: "Удалить",
     titleStillReferenced: "Плагин «{name}» всё ещё используется",
@@ -333,7 +337,8 @@ export const ruRUWebui = {
     modeQuickSetup: "Быстрая настройка",
     modeText: "Текст",
     modeControl: "Управление потоком",
-    yamlMustBeObject: "Конфигурация последовательности должна быть объектом YAML",
+    yamlMustBeObject:
+      "Конфигурация последовательности должна быть объектом YAML",
     canvasTab: "Холст",
     resetLayout: "Сбросить раскладку",
     fullscreen: "Полноэкранный режим",
@@ -341,7 +346,8 @@ export const ruRUWebui = {
     canvasTitle: "Холст последовательности",
     viewModeDesc:
       "Режим просмотра. Перейдите в режим редактирования, чтобы сохранить текущую конфигурацию последовательности.",
-    editModeDesc: "Режим редактирования. Изменения сохраняются в текущую конфигурацию плагина.",
+    editModeDesc:
+      "Режим редактирования. Изменения сохраняются в текущую конфигурацию плагина.",
     editMode: "Режим редактирования",
     addFirstRule: "Добавить первое правило",
     exitFullscreen: "Выйти из полноэкранного режима",
@@ -400,7 +406,8 @@ export const ruRUWebui = {
     taskTab: "Задачи",
     addTask: "Добавить задачу",
     timezone: "Часовой пояс",
-    timezonePlaceholder: "Asia/Shanghai (оставьте пустым для часового пояса системы)",
+    timezonePlaceholder:
+      "Asia/Shanghai (оставьте пустым для часового пояса системы)",
     noTasks: "Нет запланированных задач",
     noTasksDesc:
       "После добавления задач плагин cron будет вызывать набор исполнителей по расписанию.",
@@ -427,14 +434,17 @@ export const ruRUWebui = {
     runExecuting: "Выполняется",
     runCompleted: "Завершено",
     runBusy: "Задача «{name}» уже выполняется",
-    runNotFound: "Задача «{name}» больше не существует; обновите конфигурацию и повторите попытку",
+    runNotFound:
+      "Задача «{name}» больше не существует; обновите конфигурацию и повторите попытку",
     runUnavailable: "Задача «{name}» временно недоступна",
     runStartUnconfirmed: "Не удалось подтвердить запуск задачи «{name}»",
     runPartialFailure:
       "Задача «{name}» завершилась; сбоев исполнителей: {count}. Проверьте журналы",
-    runExecutionFailed: "Задача «{name}» завершилась ошибкой; проверьте журналы",
+    runExecutionFailed:
+      "Задача «{name}» завершилась ошибкой; проверьте журналы",
     runCancelled: "Задача «{name}» отменена",
-    runStatusLost: "Потерян статус выполнения задачи «{name}»; проверьте журналы",
+    runStatusLost:
+      "Потерян статус выполнения задачи «{name}»; проверьте журналы",
     runStatusSyncFailed:
       "Не удалось синхронизировать статус задачи cron; повтор выполняется автоматически",
   },
@@ -486,7 +496,8 @@ export const ruRUWebui = {
     unchecked: "Не проверено",
     topologyUnavailable:
       "Топология конфигурации недоступна; события показаны в порядке записи.",
-    missingSequenceConfig: "Отсутствует конфигурация последовательности: {names}",
+    missingSequenceConfig:
+      "Отсутствует конфигурация последовательности: {names}",
     eventsRange: "События {range}",
     rulesCount: "Правил: {count}",
     alwaysMatch: "Всегда",
@@ -600,7 +611,8 @@ export const ruRUWebui = {
     clearHistoryFailed: "Не удалось очистить историю запросов",
     streamHttpFailed: "Не удалось подключиться к потоку: HTTP {status}",
     streamError: "Поток в реальном времени вернул ошибку",
-    streamInvalidEvent: "Некорректный формат события потока, одна запись пропущена",
+    streamInvalidEvent:
+      "Некорректный формат события потока, одна запись пропущена",
     streamConnFailed: "Не удалось подключиться к потоку",
     streamErrorPrefix: "Ошибка потока в реальном времени: {data}",
     recordsTitle: "Записи запросов",
@@ -774,13 +786,16 @@ export const ruRUWebui = {
     applying: "Применение конфигурации…",
     configError:
       "В конфигурации есть ошибки, её нельзя применить. Восстановите корректную версию из меню.",
-    restartFailedMsg: "Перезапуск не удался или завершился не полностью: {error}",
-    restartRequiredFallback: "Для применения изменений требуется перезапуск сервиса",
+    restartFailedMsg:
+      "Перезапуск не удался или завершился не полностью: {error}",
+    restartRequiredFallback:
+      "Для применения изменений требуется перезапуск сервиса",
     applyFailedMsg: "Ошибка применения: {error}",
     hotReloadFailedFallback: "Горячая перезагрузка не удалась",
     topLevelChanged:
       "Изменена конфигурация верхнего уровня (runtime / api / log и т. д.). Требуется перезапуск сервиса.",
-    pendingChanges: "Есть неприменённые изменения конфигурации. Нажмите, чтобы применить.",
+    pendingChanges:
+      "Есть неприменённые изменения конфигурации. Нажмите, чтобы применить.",
     historyButton: "История конфигурации",
     historyInSync: "История конфигурации (синхронизирована)",
     applyingLabel: "Применение",
@@ -883,8 +898,10 @@ export const ruRUWebui = {
     unnamedOfflineConfig: "Безымянная конфигурация (автономный режим)",
     readConfigFailed: "Не удалось прочитать файл конфигурации",
     saveConfigFailed: "Не удалось сохранить файл конфигурации",
-    hotReloadTriggerFailed: "Ошибка применения: не удалось запустить горячую перезагрузку",
-    hotReloadNotSuccessful: "Ошибка применения: горячая перезагрузка не завершилась",
+    hotReloadTriggerFailed:
+      "Ошибка применения: не удалось запустить горячую перезагрузку",
+    hotReloadNotSuccessful:
+      "Ошибка применения: горячая перезагрузка не завершилась",
     restartFailed: "Ошибка перезапуска",
     restartNotObserved:
       "Перезапуск не вступил в силу: новый экземпляр бэкенда не обнаружен. Проверьте журналы бэкенда.",
@@ -906,8 +923,10 @@ export const ruRUWebui = {
     unsafeReferences:
       "Некоторые ссылки нельзя удалить безопасно. Используйте замену или исправьте их вручную в редакторе.",
     pluginNameRequired: "Укажите имя плагина",
-    pluginNameInvalid: "Имя плагина должно быть корректным тегом, безопасным для путей",
-    pluginNameTooLong: "Имя плагина должно содержать не более 64 ASCII-символов",
+    pluginNameInvalid:
+      "Имя плагина должно быть корректным тегом, безопасным для путей",
+    pluginNameTooLong:
+      "Имя плагина должно содержать не более 64 ASCII-символов",
     pluginNameNonAscii: "Имя плагина должно состоять только из ASCII-символов",
     pluginNameInvalidCharacter:
       "Имя плагина может содержать только ASCII-буквы, цифры, подчёркивания (_), дефисы (-) и точки (.)",
@@ -999,18 +1018,20 @@ export const ruRUWebui = {
   },
   connection: {
     loginTitle: "Вход в систему",
-    credentialsExpired: "Срок действия учётных данных истёк. Введите пароль снова.",
-    authRequired: "Этот сервис требует аутентификации. Войдите, чтобы продолжить.",
+    credentialsExpired:
+      "Срок действия учётных данных истёк. Введите пароль снова.",
+    authRequired:
+      "Этот сервис требует аутентификации. Войдите, чтобы продолжить.",
     username: "Имя пользователя",
     password: "Пароль",
     rememberLogin: "Запомнить меня",
-    rememberLoginDesc: "Если отключено, в следующий раз потребуется ввести пароль.",
+    rememberLoginDesc:
+      "Если отключено, в следующий раз потребуется ввести пароль.",
     loggingIn: "Выполняется вход…",
     editConnection: "Изменить параметры подключения",
     offlineEditConfig: "Редактировать конфигурацию автономно",
     pendingTitle: "Подключение к бэкенду",
-    pendingDesc:
-      "Подключение к API управления OxiDNS по адресу по умолчанию.",
+    pendingDesc: "Подключение к API управления OxiDNS по адресу по умолчанию.",
     requiredTitle: "Требуется подключение к бэкенду",
     requiredDesc:
       "WebUI не подключён к API управления OxiDNS. Сначала подключитесь к бэкенду в системных настройках.",
@@ -1067,7 +1088,8 @@ export const ruRUWebui = {
     workerThreads: "Рабочие потоки",
     workerThreadsDesc:
       "Количество рабочих потоков многопоточной среды выполнения Tokio. Оставьте пустым для автоматического значения (системный параллелизм). Значение 0 не допускается.",
-    workerThreadsPlaceholder: "Оставьте пустым для системного значения по умолчанию",
+    workerThreadsPlaceholder:
+      "Оставьте пустым для системного значения по умолчанию",
     outboundCard: "Исходящая сеть",
     outboundCardDesc:
       "Настройте профили network.outbound, общие для HTTP-клиентов, обновлений, загрузок и апстримов.",
@@ -1082,7 +1104,8 @@ export const ruRUWebui = {
     removeOutboundProfile: "Удалить исходящий профиль",
     outboundProfileName: "Имя профиля",
     outboundProfileNameRequired: "Имя исходящего профиля не может быть пустым",
-    outboundProfileNameDuplicate: "Имя исходящего профиля «{name}» уже используется",
+    outboundProfileNameDuplicate:
+      "Имя исходящего профиля «{name}» уже используется",
     outboundProfileSocks5: "Прокси SOCKS5 профиля",
     resolverMode: "Режим резолвера",
     resolverModeSystem: "Системный резолвер",
@@ -1096,7 +1119,8 @@ export const ruRUWebui = {
     nameserversDesc:
       "Поддерживаются UDP/TCP/DoT/DoH/DoH3/DoQ. Для серверов имён с доменными именами требуется dial_addr, а для IPv6-URI необходимо использовать корректный синтаксис с квадратными скобками.",
     addNameserver: "Добавить сервер имён",
-    noNameservers: "Добавьте хотя бы один сервер имён, чтобы задать пользовательский резолвер.",
+    noNameservers:
+      "Добавьте хотя бы один сервер имён, чтобы задать пользовательский резолвер.",
     dialAddrPlaceholder: "dial_addr, необязательно",
     removeNameserver: "Удалить сервер имён",
     outboundMetricsTitle: "Метрики среды выполнения",
@@ -1143,7 +1167,8 @@ export const ruRUWebui = {
     logCard: "Журналирование",
     logCardDesc: "Настройка вывода и ротации журналов (log)",
     logLevelLabel: "Уровень журналирования",
-    logLevelDesc: "Минимальный уровень журналирования для вывода. По умолчанию: info",
+    logLevelDesc:
+      "Минимальный уровень журналирования для вывода. По умолчанию: info",
     logFilePath: "Путь к файлу журнала",
     logFileDesc:
       "Необязательно. Оставьте пустым, чтобы выводить только в stdout. Если задано, запись также идёт в файл (обычный текст, без цветовых кодов).",
@@ -1157,7 +1182,8 @@ export const ruRUWebui = {
     rotationDaily: "daily — раз в день",
     rotationWeekly: "weekly — раз в неделю",
     maxFiles: "Максимум файлов истории",
-    maxFilesDesc: "0 или пустое значение означает, что старые файлы не удаляются автоматически",
+    maxFilesDesc:
+      "0 или пустое значение означает, что старые файлы не удаляются автоматически",
     maxFilesPlaceholder: "0 (без ограничения)",
     upgradeCardDescNoSupport:
       "Текущий бэкенд собран без плагина обновления. Онлайн-проверка и автообновление недоступны. Используйте команду CLI ниже для ручного обновления.",
@@ -1173,7 +1199,8 @@ export const ruRUWebui = {
     releaseNotes: "Примечания к выпуску",
     alreadyLatest: "Установлена последняя версия: {version}",
     upgradeStartFailed: "Не удалось запустить обновление: {error}",
-    upgradeFailed: "Обновление не удалось или завершилось не полностью: {error}",
+    upgradeFailed:
+      "Обновление не удалось или завершилось не полностью: {error}",
     checkingUpdates: "Проверка…",
     checkUpdates: "Проверить обновления",
     upgrading: "Обновление…",
@@ -1192,7 +1219,8 @@ export const ruRUWebui = {
     githubRepo: "Репозиторий GitHub",
     githubRepoDesc: "Формат: owner/repo. По умолчанию: {default}",
     bundleType: "Тип сборки",
-    bundleTypeDesc: "При значении auto тип сборки соответствует текущему установленному пакету.",
+    bundleTypeDesc:
+      "При значении auto тип сборки соответствует текущему установленному пакету.",
     bundleAuto: "auto — автоматически",
     bundleFull: "full — полная редакция",
     bundleStandard: "standard — стандартная редакция",
@@ -1221,9 +1249,11 @@ export const ruRUWebui = {
     tokenPersistenceScope:
       "Независимо от того, сохранён токен или нет, он передаётся текущему бэкенду при запросах проверки и обновления. Предпочтителен токен с детальными разрешениями (fine-grained) и доступом только на чтение к целевому репозиторию.",
     allowPrerelease: "Разрешить предварительные версии",
-    allowPrereleaseDesc: "Включает предварительные теги, такие как alpha, beta и rc",
+    allowPrereleaseDesc:
+      "Включает предварительные теги, такие как alpha, beta и rc",
     forceUpgrade: "Принудительное обновление",
-    forceUpgradeDesc: "Игнорировать сравнение версий и переустановить выбранный выпуск.",
+    forceUpgradeDesc:
+      "Игнорировать сравнение версий и переустановить выбранный выпуск.",
     cleanupAfterUpgrade: "Очистка после обновления",
     cleanupAfterUpgradeDesc:
       "Удалять кэш загрузок и резервные копии обновления после успеха; отключите, чтобы сохранить файлы для отката.",
