@@ -4,7 +4,7 @@
 //! `fallback` executor plugin.
 //!
 //! Runs a primary executor and falls back to a secondary executor on
-//! failure/timeout.
+//! failure/timeout or a configured primary response code.
 //!
 //! Scheduling model:
 //! - `primary` starts immediately.
@@ -13,8 +13,9 @@
 //! - first successful response wins; unfinished sibling tasks are cancelled.
 //!
 //! Result semantics:
-//! - if either branch produces a response, plugin writes it to
+//! - if either branch produces an acceptable response, plugin writes it to
 //!   `DnsContext.response` and returns `Next`.
+//! - configured `fallback_rcodes` are rejected only on the primary path.
 //! - if both branches return no response, plugin continues the sequence without
 //!   writing a response.
 //! - if both branches fail, plugin returns error so the server request handler
@@ -25,7 +26,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_yaml_ng::Value;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tracing::debug;
@@ -41,6 +43,7 @@ use crate::plugin::dependency::DependencySpec;
 use crate::plugin::executor::{ExecStep, Executor};
 use crate::plugin::{Plugin, PluginFactory, UninitializedPlugin};
 use crate::plugin_factory;
+use crate::proto::Rcode;
 
 #[derive(Debug, Clone, Deserialize)]
 struct FallbackConfig {
@@ -52,12 +55,38 @@ struct FallbackConfig {
     /// `0` starts the standby path immediately.
     #[serde(default = "default_threshold_ms")]
     threshold: u64,
+    /// Primary response codes treated as failures; empty preserves normal
+    /// behavior.
+    #[serde(default, deserialize_with = "deserialize_fallback_rcodes")]
+    fallback_rcodes: Vec<u16>,
     /// Always run standby path in parallel regardless of primary latency.
     #[serde(default)]
     always_standby: bool,
     /// Whether to stop the executor chain after fallback picks a response.
     #[serde(default)]
     short_circuit: bool,
+}
+
+fn deserialize_fallback_rcodes<'de, D>(deserializer: D) -> std::result::Result<Vec<u16>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::<Value>::deserialize(deserializer)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let code = match value {
+                Value::Number(number) => number.as_u64().and_then(|n| u16::try_from(n).ok()),
+                Value::String(token) => Rcode::from_token(token.trim()).map(u16::from),
+                _ => None,
+            };
+            code.ok_or_else(|| {
+                serde::de::Error::custom(format!(
+                    "fallback_rcodes[{index}] must be a decimal integer (0..65535) or RCODE mnemonic"
+                ))
+            })
+        })
+        .collect()
 }
 
 fn default_threshold_ms() -> u64 {
@@ -72,6 +101,7 @@ struct FallbackExecutor {
     primary: Arc<dyn Executor>,
     secondary: Arc<dyn Executor>,
     threshold: Duration,
+    fallback_rcodes: Arc<[u16]>,
     always_standby: bool,
     short_circuit: bool,
     metrics: Arc<FallbackMetrics>,
@@ -115,7 +145,7 @@ impl MetricSource for FallbackMetrics {
         ));
         sink.emit(MetricSample::counter(
             "fallback_primary_error_total",
-            "Total fallback primary executions that failed to produce a response.",
+            "Total fallback primary executions that failed to produce an acceptable response.",
             &labels,
             self.primary_error_total.load(Ordering::Relaxed),
         ));
@@ -168,11 +198,12 @@ impl Executor for FallbackExecutor {
         let primary = self.primary.clone();
         let primary_ctx = context.copy_for_subquery();
         let primary_metrics = self.metrics.clone();
+        let fallback_rcodes = self.fallback_rcodes.clone();
         join_set.spawn(async move {
             primary_metrics
                 .primary_total
                 .fetch_add(1, Ordering::Relaxed);
-            let outcome = run_executor(primary, primary_ctx, "primary").await;
+            let outcome = run_executor(primary, primary_ctx, "primary", &fallback_rcodes).await;
             let state = if outcome.context.is_some() {
                 PrimaryState::Success
             } else {
@@ -229,18 +260,18 @@ impl Executor for FallbackExecutor {
             secondary_metrics
                 .secondary_total
                 .fetch_add(1, Ordering::Relaxed);
-            run_executor(secondary, secondary_ctx, "secondary").await
+            run_executor(secondary, secondary_ctx, "secondary", &[]).await
         });
 
         let mut last_err = String::new();
         let mut buffered_secondary: Option<DnsContext> = None;
-        let mut threshold_reached = !self.always_standby;
+        let mut secondary_can_win = !self.always_standby;
         let standby_timer = tokio::time::sleep(self.threshold);
         tokio::pin!(standby_timer);
         loop {
             tokio::select! {
-                _ = &mut standby_timer, if self.always_standby && !threshold_reached => {
-                    threshold_reached = true;
+                _ = &mut standby_timer, if self.always_standby && !secondary_can_win => {
+                    secondary_can_win = true;
                     // In standby mode, secondary can finish early but should not win until
                     // the threshold elapses. Flush buffered response once timer fires.
                     if let Some(secondary_ctx) = buffered_secondary.take() {
@@ -268,6 +299,8 @@ impl Executor for FallbackExecutor {
                                 join_set.abort_all();
                                 return Ok(self.completion_step());
                             }
+                            // A failed primary cannot win, even before the standby threshold.
+                            secondary_can_win = true;
                             if let Some(secondary_ctx) = buffered_secondary.take() {
                                 context.apply_subquery_result(secondary_ctx);
                                 join_set.abort_all();
@@ -276,7 +309,7 @@ impl Executor for FallbackExecutor {
                         }
                         "secondary" => {
                             if let Some(secondary_ctx) = outcome.context {
-                                if !self.always_standby || threshold_reached {
+                                if !self.always_standby || secondary_can_win {
                                     context.apply_subquery_result(secondary_ctx);
                                     join_set.abort_all();
                                     return Ok(self.completion_step());
@@ -364,6 +397,7 @@ impl PluginFactory for FallbackFactory {
             primary,
             secondary,
             threshold: Duration::from_millis(cfg.threshold),
+            fallback_rcodes: cfg.fallback_rcodes.into(),
             always_standby: cfg.always_standby,
             short_circuit: cfg.short_circuit,
             metrics: Arc::new(FallbackMetrics::new(plugin_config.tag.clone())),
@@ -375,15 +409,30 @@ async fn run_executor(
     executor: Arc<dyn Executor>,
     mut context: DnsContext,
     source: &'static str,
+    fallback_rcodes: &[u16],
 ) -> Outcome {
     match executor.execute_with_next(&mut context, None).await {
         Ok(step) => {
             let has_response = context.response().is_some();
+            // Only the primary receives a configured list; the secondary is
+            // terminal.
+            let rejected_rcode = context
+                .response()
+                .map(|response| response.rcode().value())
+                .filter(|rcode| fallback_rcodes.contains(rcode));
             Outcome {
-                context: if has_response { Some(context) } else { None },
+                context: if has_response && rejected_rcode.is_none() {
+                    Some(context)
+                } else {
+                    None
+                },
                 source,
                 no_response: !has_response,
-                error: if has_response {
+                error: if let Some(rcode) = rejected_rcode {
+                    Some(format!(
+                        "executor returned configured fallback RCODE {rcode}"
+                    ))
+                } else if has_response {
                     None
                 } else {
                     Some(format!("executor returned {:?} without response", step))
@@ -417,6 +466,136 @@ mod tests {
     }
 
     #[test]
+    fn test_fallback_rcodes_config() {
+        for (raw, expected) in [
+            ("", vec![]),
+            ("fallback_rcodes: []", vec![]),
+            (
+                "fallback_rcodes: [2, servfail, '5', rEfUsEd, NXDOMAIN, BADVERS, BADSIG]",
+                vec![2, 2, 5, 5, 3, 16, 16],
+            ),
+        ] {
+            let cfg: FallbackConfig =
+                serde_yaml_ng::from_str(&format!("primary: fast\nsecondary: slow\n{raw}\n"))
+                    .unwrap();
+            assert_eq!(cfg.fallback_rcodes, expected);
+        }
+
+        for raw in [
+            "SERVFAIL",
+            "null",
+            "[null]",
+            "[true]",
+            "[-1]",
+            "[2.5]",
+            "[65536]",
+            "[UNKNOWN]",
+        ] {
+            let result = serde_yaml_ng::from_str::<FallbackConfig>(&format!(
+                "primary: fast\nsecondary: slow\nfallback_rcodes: {raw}\n"
+            ));
+            assert!(result.is_err(), "{raw} should fail");
+        }
+    }
+
+    // Exercise the actual scheduler with paused time for both modes, both
+    // completion orders, and a threshold larger than either branch delay.
+    #[tokio::test(start_paused = true)]
+    async fn test_fallback_configured_rcodes_switch_immediately_in_both_modes() {
+        for always_standby in [false, true] {
+            for (primary_delay, secondary_delay) in [(10, 20), (20, 10)] {
+                for rcode in [Rcode::ServFail, Rcode::Refused] {
+                    let metrics = Arc::new(FallbackMetrics::new("fb".to_string()));
+                    let executor = FallbackExecutor {
+                        tag: "fb".to_string(),
+                        primary_tag: "primary".to_string(),
+                        secondary_tag: "secondary".to_string(),
+                        primary: Arc::new(StubExecutor {
+                            tag: "primary".to_string(),
+                            should_fail: false,
+                            response_rcode: Some(rcode),
+                            refused_with_next: false,
+                            delay: Duration::from_millis(primary_delay),
+                        }),
+                        secondary: Arc::new(StubExecutor {
+                            tag: "secondary".to_string(),
+                            should_fail: false,
+                            response_rcode: Some(Rcode::NoError),
+                            refused_with_next: false,
+                            delay: Duration::from_millis(secondary_delay),
+                        }),
+                        threshold: Duration::from_secs(1),
+                        fallback_rcodes: Arc::from([2, 5]),
+                        always_standby,
+                        short_circuit: true,
+                        metrics: metrics.clone(),
+                    };
+                    let start = tokio::time::Instant::now();
+                    let mut context = test_context();
+                    let step = executor.execute(&mut context).await.unwrap();
+                    assert!(matches!(step, ExecStep::Stop));
+                    assert_eq!(context.response().unwrap().rcode(), Rcode::NoError);
+                    assert!(start.elapsed() < executor.threshold);
+                    assert_eq!(metrics.primary_error_total.load(Ordering::Relaxed), 1);
+                    assert_eq!(metrics.secondary_total.load(Ordering::Relaxed), 1);
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_fallback_unlisted_primary_and_secondary_rcodes_remain_acceptable() {
+        for (fallback_rcodes, primary_rcode, secondary_rcode, expected, secondary_total) in [
+            (vec![], Rcode::ServFail, Rcode::NoError, Rcode::ServFail, 0),
+            (vec![2], Rcode::NXDomain, Rcode::NoError, Rcode::NXDomain, 0),
+            (
+                vec![2],
+                Rcode::ServFail,
+                Rcode::ServFail,
+                Rcode::ServFail,
+                1,
+            ),
+        ] {
+            let metrics = Arc::new(FallbackMetrics::new("fb".to_string()));
+            let executor = FallbackExecutor {
+                tag: "fb".to_string(),
+                primary_tag: "primary".to_string(),
+                secondary_tag: "secondary".to_string(),
+                primary: Arc::new(StubExecutor {
+                    tag: "primary".to_string(),
+                    should_fail: false,
+                    response_rcode: Some(primary_rcode),
+                    refused_with_next: false,
+                    delay: Duration::ZERO,
+                }),
+                secondary: Arc::new(StubExecutor {
+                    tag: "secondary".to_string(),
+                    should_fail: false,
+                    response_rcode: Some(secondary_rcode),
+                    refused_with_next: false,
+                    delay: Duration::from_millis(10),
+                }),
+                threshold: Duration::from_secs(1),
+                fallback_rcodes: fallback_rcodes.into(),
+                always_standby: false,
+                short_circuit: false,
+                metrics: metrics.clone(),
+            };
+            let mut context = test_context();
+            executor.execute(&mut context).await.unwrap();
+            assert_eq!(context.response().unwrap().rcode(), expected);
+            assert_eq!(
+                metrics.primary_error_total.load(Ordering::Relaxed),
+                secondary_total
+            );
+            assert_eq!(
+                metrics.secondary_total.load(Ordering::Relaxed),
+                secondary_total
+            );
+        }
+    }
+
+    #[test]
     fn test_fallback_factory_requires_args() {
         let factory = FallbackFactory;
         let cfg = plugin_config("fb", "fallback", None);
@@ -427,7 +606,7 @@ mod tests {
     struct StubExecutor {
         tag: String,
         should_fail: bool,
-        produce_response: bool,
+        response_rcode: Option<Rcode>,
         refused_with_next: bool,
         delay: Duration,
     }
@@ -460,8 +639,8 @@ mod tests {
             if self.should_fail {
                 return Err(DnsError::plugin("stub failed"));
             }
-            if self.produce_response {
-                context.set_response(crate::proto::Message::new());
+            if let Some(rcode) = self.response_rcode {
+                context.set_response(context.request.response(rcode));
             }
             Ok(ExecStep::Next)
         }
@@ -486,12 +665,13 @@ mod tests {
             Arc::new(StubExecutor {
                 tag: "ok".to_string(),
                 should_fail: false,
-                produce_response: true,
+                response_rcode: Some(Rcode::NoError),
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             test_context(),
             "primary",
+            &[],
         )
         .await;
         assert!(success.context.is_some());
@@ -501,12 +681,13 @@ mod tests {
             Arc::new(StubExecutor {
                 tag: "noresp".to_string(),
                 should_fail: false,
-                produce_response: false,
+                response_rcode: None,
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             test_context(),
             "secondary",
+            &[],
         )
         .await;
         assert!(no_response.context.is_none());
@@ -521,12 +702,13 @@ mod tests {
             Arc::new(StubExecutor {
                 tag: "err".to_string(),
                 should_fail: true,
-                produce_response: false,
+                response_rcode: None,
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             test_context(),
             "primary",
+            &[],
         )
         .await;
         assert!(failed.context.is_none());
@@ -544,12 +726,13 @@ mod tests {
             Arc::new(StubExecutor {
                 tag: "with_next".to_string(),
                 should_fail: false,
-                produce_response: false,
+                response_rcode: None,
                 refused_with_next: true,
                 delay: Duration::ZERO,
             }),
             test_context(),
             "primary",
+            &[],
         )
         .await;
 
@@ -590,18 +773,19 @@ short_circuit: true
             primary: Arc::new(StubExecutor {
                 tag: "primary".to_string(),
                 should_fail: false,
-                produce_response: true,
+                response_rcode: Some(Rcode::NoError),
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             secondary: Arc::new(StubExecutor {
                 tag: "secondary".to_string(),
                 should_fail: false,
-                produce_response: false,
+                response_rcode: None,
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             threshold: Duration::from_secs(60),
+            fallback_rcodes: Arc::from([]),
             always_standby: false,
             short_circuit: true,
             metrics: metrics.clone(),
@@ -628,18 +812,19 @@ short_circuit: true
                 primary: Arc::new(StubExecutor {
                     tag: "primary".to_string(),
                     should_fail: false,
-                    produce_response: true,
+                    response_rcode: Some(Rcode::NoError),
                     refused_with_next: false,
                     delay: Duration::from_millis(100),
                 }),
                 secondary: Arc::new(StubExecutor {
                     tag: "secondary".to_string(),
                     should_fail: false,
-                    produce_response: true,
+                    response_rcode: Some(Rcode::NoError),
                     refused_with_next: false,
                     delay: Duration::ZERO,
                 }),
                 threshold: Duration::ZERO,
+                fallback_rcodes: Arc::from([]),
                 always_standby,
                 short_circuit: false,
                 metrics: metrics.clone(),
@@ -664,18 +849,19 @@ short_circuit: true
             primary: Arc::new(StubExecutor {
                 tag: "primary".to_string(),
                 should_fail: true,
-                produce_response: false,
+                response_rcode: None,
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             secondary: Arc::new(StubExecutor {
                 tag: "secondary".to_string(),
                 should_fail: false,
-                produce_response: true,
+                response_rcode: Some(Rcode::NoError),
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             threshold: Duration::ZERO,
+            fallback_rcodes: Arc::from([]),
             always_standby: false,
             short_circuit: false,
             metrics: metrics.clone(),
@@ -701,18 +887,19 @@ short_circuit: true
             primary: Arc::new(StubExecutor {
                 tag: "primary".to_string(),
                 should_fail: false,
-                produce_response: false,
+                response_rcode: None,
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             secondary: Arc::new(StubExecutor {
                 tag: "secondary".to_string(),
                 should_fail: false,
-                produce_response: false,
+                response_rcode: None,
                 refused_with_next: false,
                 delay: Duration::ZERO,
             }),
             threshold: Duration::ZERO,
+            fallback_rcodes: Arc::from([]),
             always_standby: false,
             short_circuit: true,
             metrics: metrics.clone(),

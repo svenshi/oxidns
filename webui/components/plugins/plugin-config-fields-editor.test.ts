@@ -575,6 +575,27 @@ describe("hosts format config", () => {
   });
 });
 
+describe("fallback RCODE config", () => {
+  const schema = fallbackDefinition.configSchema;
+
+  it("keeps the inherited empty list out of generated config", () => {
+    const values = createDefaultPluginConfigValues(schema);
+    expect(serializePluginConfigValues(schema, values)).not.toHaveProperty(
+      "fallback_rcodes",
+    );
+  });
+
+  it("preserves mixed numeric and mnemonic RCODEs", () => {
+    const config = {
+      primary: "forward_fast",
+      secondary: "forward_stable",
+      fallback_rcodes: [2, "rEfUsEd"],
+    };
+    const values = createPluginConfigFormValues(schema, config);
+    expect(serializePluginConfigValues(schema, values)).toMatchObject(config);
+  });
+});
+
 describe("optional reference config fields", () => {
   it("omits a cleared dual selector probe executor", () => {
     for (const definition of preferDefinitions) {
