@@ -284,6 +284,23 @@ class GateTest(unittest.TestCase):
 
 
 class BaselineDownloadTest(unittest.TestCase):
+    def test_pr_remeasures_base_when_compiler_changes(self):
+        revision = 'a' * 40
+        history = [{'databaseId': 5, 'event': 'push', 'headBranch': 'main', 'headSha': revision}]
+
+        def download(command, **kwargs):
+            root = Path(command[command.index('--dir') + 1])
+            (root / 'case.json').write_text(json.dumps(combined()))
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'baseline'
+            with patch.object(hotpath.subprocess, 'check_output', side_effect=[
+                    'rustc 1.101.0', json.dumps(history)]):
+                with patch.object(hotpath.subprocess, 'run', side_effect=download):
+                    hotpath.download_baseline('main', 'suite', output, revision)
+            self.assertFalse(output.exists())
+
     def test_skip_pr_and_partial_download_then_use_scheduled_baseline(self):
         history = [
             {'databaseId': 30, 'event': 'pull_request'},
@@ -326,12 +343,13 @@ class BaselineDownloadTest(unittest.TestCase):
 
         def download(command, **kwargs):
             root = Path(command[command.index('--dir') + 1])
-            (root / 'codec.json').write_text('{}')
+            (root / 'codec.json').write_text(json.dumps(combined()))
             return subprocess.CompletedProcess(command, 0)
 
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / 'baseline'
-            with patch.object(hotpath.subprocess, 'check_output', return_value=json.dumps(history)) as query:
+            with patch.object(hotpath.subprocess, 'check_output', side_effect=[
+                    'rustc test-rustc', json.dumps(history)]) as query:
                 with patch.object(hotpath.subprocess, 'run', side_effect=download) as fetch:
                     hotpath.download_baseline('v1.8.0', 'message_codec', output, revision)
             command = query.call_args.args[0]
@@ -341,7 +359,8 @@ class BaselineDownloadTest(unittest.TestCase):
             self.assertEqual(fetch.call_args.args[0][3], '5')
             self.assertTrue((output / 'codec.json').is_file())
 
-            with patch.object(hotpath.subprocess, 'check_output', return_value=json.dumps(history[:-1])):
+            with patch.object(hotpath.subprocess, 'check_output', side_effect=[
+                    'rustc test-rustc', json.dumps(history[:-1])]):
                 with patch.object(hotpath.subprocess, 'run') as fetch:
                     missing = Path(temporary) / 'missing'
                     hotpath.download_baseline('v1.8.0', 'message_codec', missing, revision)

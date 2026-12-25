@@ -38,11 +38,7 @@ pub fn reclaim_memory() {
         target_pointer_width = "64",
         not(feature = "hotpath-alloc")
     ))]
-    // SAFETY: `mi_collect(true)` is thread-safe; it collects the calling
-    // thread's heap and purges freed arena pages back to the operating system.
-    unsafe {
-        libmimalloc_sys::mi_collect(true);
-    }
+    crate::infra::allocator::reclaim_memory();
 }
 
 /// Resolve the system timezone, including OpenWrt's POSIX `/etc/TZ` file.

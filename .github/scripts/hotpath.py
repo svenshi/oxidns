@@ -167,6 +167,7 @@ def download_baseline(branch, target, output, revision=None):
     ]
     if revision:
         query.extend(['--commit', revision])
+        rustc = subprocess.check_output(['rustc', '--version'], text=True).split()[1]
     runs = json.loads(subprocess.check_output(query, text=True))
     artifact = f'hotpath-{target}'
     for candidate in runs:
@@ -181,9 +182,20 @@ def download_baseline(branch, target, output, revision=None):
             result = subprocess.run([
                 'gh', 'run', 'download', run_id, '--name', artifact, '--dir', temporary,
             ], capture_output=True)
-            if result.returncode or not any(Path(temporary).glob('*.json')):
+            reports = list(Path(temporary).glob('*.json'))
+            if result.returncode or not reports:
                 print(f'No usable {artifact} artifact in run {run_id}; trying an older run.', flush=True)
                 continue
+            # A PR can remeasure its exact base with the current compiler.
+            if revision:
+                try:
+                    versions = {json.loads(path.read_text())['native']['meta']['rustc'] for path in reports}
+                except (ValueError, KeyError, TypeError):
+                    print(f'Invalid {artifact} reports in run {run_id}; trying an older run.', flush=True)
+                    continue
+                if versions != {rustc}:
+                    print(f'{artifact} in run {run_id} used a different rustc; trying an older run.', flush=True)
+                    continue
             Path(temporary).rename(output)
         print(f'Using {artifact} from {candidate["event"]} run {run_id}.', flush=True)
         return
