@@ -16,7 +16,7 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
-ahash = "0.8.14"
+ahash = "0.8"
 hotpath.workspace = true
 smallvec = "2.0"
 thiserror = "2.0"
