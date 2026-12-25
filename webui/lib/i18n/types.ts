@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-export const LOCALES = ["zh-CN", "en-US"] as const;
+export const LOCALES = ["zh-CN", "en-US", "ru-RU"] as const;
 
 export type Locale = (typeof LOCALES)[number];
 

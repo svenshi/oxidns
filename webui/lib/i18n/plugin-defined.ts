@@ -10,7 +10,7 @@ import type {
 } from "@/lib/plugin-definitions";
 import type { PluginMetricsDef } from "@/lib/plugin-definitions/shared";
 import type { PluginStatus, PluginType } from "@/lib/types";
-import { DEFAULT_LOCALE, resources, type Locale } from "@/lib/i18n";
+import { getLocaleFallbackChain, resources, type Locale } from "@/lib/i18n";
 
 type KindMessages = {
   name?: string;
@@ -54,15 +54,17 @@ export function getLocalizedPluginKindDefinition(
   definition: PluginKindDefinition,
   locale: Locale,
 ): PluginKindDefinition {
-  const kindMessages = getKindMessages(locale, definition.kind);
-  const fallbackMessages = getKindMessages(DEFAULT_LOCALE, definition.kind);
+  const kindMessageChain = getLocaleFallbackChain(locale).map((candidate) =>
+    getKindMessages(candidate, definition.kind),
+  );
 
   return {
     ...definition,
-    name: kindMessages?.name ?? fallbackMessages?.name ?? definition.name,
+    name:
+      firstDefined(kindMessageChain.map((messages) => messages?.name)) ??
+      definition.name,
     description:
-      kindMessages?.description ??
-      fallbackMessages?.description ??
+      firstDefined(kindMessageChain.map((messages) => messages?.description)) ??
       definition.description,
     configSchema: localizeFields(
       definition.kind,
@@ -74,9 +76,11 @@ export function getLocalizedPluginKindDefinition(
       ? {
           ...definition.quickSetup,
           paramPlaceholder:
-            kindMessages?.quickSetup?.paramPlaceholder ??
-            fallbackMessages?.quickSetup?.paramPlaceholder ??
-            definition.quickSetup.paramPlaceholder,
+            firstDefined(
+              kindMessageChain.map(
+                (messages) => messages?.quickSetup?.paramPlaceholder,
+              ),
+            ) ?? definition.quickSetup.paramPlaceholder,
         }
       : definition.quickSetup,
   };
@@ -125,26 +129,27 @@ function localizeMetrics(
   locale: Locale,
 ): PluginMetricsDef | undefined {
   if (!metrics) return metrics;
-  const messages = getKindMessages(locale, kind)?.metrics;
-  const fallback = getKindMessages(DEFAULT_LOCALE, kind)?.metrics;
+  const messageChain = getLocaleFallbackChain(locale).map(
+    (candidate) => getKindMessages(candidate, kind)?.metrics,
+  );
   return {
     ...metrics,
     metricLabels: localizeRecord(
       metrics.metricLabels,
-      messages?.labels,
-      fallback?.labels,
+      messageChain.map((messages) => messages?.labels),
     ),
     metricHelp: localizeRecord(
       metrics.metricHelp,
-      messages?.help,
-      fallback?.help,
+      messageChain.map((messages) => messages?.help),
     ),
     derivedCard: metrics.derivedCard?.map((spec) => ({
       ...spec,
       label:
-        messages?.derived?.[derivedMetricKey(spec)] ??
-        fallback?.derived?.[derivedMetricKey(spec)] ??
-        spec.label,
+        firstDefined(
+          messageChain.map(
+            (messages) => messages?.derived?.[derivedMetricKey(spec)],
+          ),
+        ) ?? spec.label,
     })),
   };
 }
@@ -155,23 +160,20 @@ function localizeFields(
   locale: Locale,
   parentPath?: string,
 ): ConfigField[] {
-  const fieldMessages = getFieldMessages(locale, kind);
-  const fallbackFieldMessages = getFieldMessages(DEFAULT_LOCALE, kind);
+  const fieldMessageChain = getLocaleFallbackChain(locale).map((candidate) =>
+    getFieldMessages(candidate, kind),
+  );
 
   return fields.map((field) => {
     const fieldPath = parentPath ? `${parentPath}.${field.key}` : field.key;
     const localized = applyFieldMessages(
       field,
-      fieldMessages[fieldPath],
-      fallbackFieldMessages[fieldPath],
+      fieldMessageChain.map((messages) => messages[fieldPath]),
     );
 
     return {
       ...localized,
-      docs:
-        getDocsMessage(locale, kind, fieldPath) ??
-        getDocsMessage(DEFAULT_LOCALE, kind, fieldPath) ??
-        field.docs,
+      docs: getDocsMessage(locale, kind, fieldPath) ?? field.docs,
       fields: field.fields
         ? localizeFields(kind, field.fields, locale, fieldPath)
         : field.fields,
@@ -196,12 +198,12 @@ function localizeChildField(
   locale: Locale,
   fieldPath: string,
 ): ConfigFieldChild {
-  const fieldMessages = getFieldMessages(locale, kind);
-  const fallbackFieldMessages = getFieldMessages(DEFAULT_LOCALE, kind);
+  const fieldMessageChain = getLocaleFallbackChain(locale).map((candidate) =>
+    getFieldMessages(candidate, kind),
+  );
   const localized = applyFieldMessages(
     field,
-    fieldMessages[fieldPath],
-    fallbackFieldMessages[fieldPath],
+    fieldMessageChain.map((messages) => messages[fieldPath]),
   );
 
   if (localized.type === "object") {
@@ -231,8 +233,7 @@ function localizeChildField(
 
 function applyFieldMessages<T extends ConfigField | ConfigFieldChild>(
   field: T,
-  messages: FieldMessages[string] | undefined,
-  fallback: FieldMessages[string] | undefined,
+  messageChain: Array<FieldMessages[string] | undefined>,
 ): T {
   const next = { ...field } as T;
   for (const key of [
@@ -243,7 +244,7 @@ function applyFieldMessages<T extends ConfigField | ConfigFieldChild>(
     "keyPlaceholder",
     "valuePlaceholder",
   ] as const) {
-    const value = messages?.[key] ?? fallback?.[key];
+    const value = firstDefined(messageChain.map((messages) => messages?.[key]));
     if (value) {
       (next as Record<string, unknown>)[key] = value;
     }
@@ -251,7 +252,7 @@ function applyFieldMessages<T extends ConfigField | ConfigFieldChild>(
   if ("options" in next && next.options) {
     next.options = next.options.map((option) => ({
       ...option,
-      label: localizeOptionLabel(option, messages, fallback),
+      label: localizeOptionLabel(option, messageChain),
     }));
   }
   return next;
@@ -259,27 +260,25 @@ function applyFieldMessages<T extends ConfigField | ConfigFieldChild>(
 
 function localizeOptionLabel(
   option: NonNullable<ConfigField["options"]>[number],
-  messages: FieldMessages[string] | undefined,
-  fallback: FieldMessages[string] | undefined,
+  messageChain: Array<FieldMessages[string] | undefined>,
 ) {
   const keys = [String(option.value), ...(option.aliases ?? []).map(String)];
-  return (
-    keys.map((key) => messages?.options?.[key]).find(Boolean) ??
-    keys.map((key) => fallback?.options?.[key]).find(Boolean) ??
-    option.label
-  );
+  for (const messages of messageChain) {
+    const label = keys.map((key) => messages?.options?.[key]).find(Boolean);
+    if (label) return label;
+  }
+  return option.label;
 }
 
 function localizeRecord(
   source: Record<string, string> | undefined,
-  messages: Record<string, string> | undefined,
-  fallback: Record<string, string> | undefined,
+  messageChain: Array<Record<string, string> | undefined>,
 ): Record<string, string> | undefined {
   if (!source) return source;
   return Object.fromEntries(
     Object.entries(source).map(([key, value]) => [
       key,
-      messages?.[key] ?? fallback?.[key] ?? value,
+      firstDefined(messageChain.map((messages) => messages?.[key])) ?? value,
     ]),
   );
 }
@@ -301,8 +300,19 @@ function getDocsMessage(
   kind: string,
   fieldPath: string,
 ): string | undefined {
-  const docs = resources[locale].docs as Record<string, Record<string, string>>;
-  return docs[kind]?.[fieldPath];
+  for (const candidate of getLocaleFallbackChain(locale)) {
+    const docs = resources[candidate].docs as Record<
+      string,
+      Record<string, string>
+    >;
+    const message = docs[kind]?.[fieldPath];
+    if (message !== undefined) return message;
+  }
+  return undefined;
+}
+
+function firstDefined<T>(values: Array<T | undefined>): T | undefined {
+  return values.find((value) => value !== undefined);
 }
 
 function getChildOptionKey(item: ConfigFieldChild): string {
