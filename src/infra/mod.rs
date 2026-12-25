@@ -5,6 +5,8 @@
 
 #[doc(hidden)]
 pub use crate::build_info;
+#[doc(hidden)]
+pub mod allocator;
 pub mod cache;
 pub mod clock;
 pub mod control;

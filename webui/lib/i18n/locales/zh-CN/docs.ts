@@ -9,6 +9,10 @@ export const zhCNDocs = {
       "- 类型：`string`；必填：是；默认值：无\n- 作用：指定处理该监听器全部请求的入口执行器，通常为sequence插件。\n- 配置要求：\n  - 必须引用已定义的执行器插件。\n  - 常见取值为某个 `sequence` 的 `tag`。\n- 运行影响：\n  - 所有进入当前 `udp_server` 的请求都会交由该执行器继续处理。\n  - 若引用不存在或类型错误，插件初始化将失败。",
     listen:
       "- 类型：`string`；必填：是；默认值：无\n- 作用：指定 UDP 监听地址。\n- 支持格式：\n  - `ip:port`\n  - `:port`\n- 运行影响：\n  - 决定监听器绑定的地址与端口。\n  - 地址无效、端口冲突或绑定失败时，监听器无法启动。",
+    workers:
+      "- 类型：`integer`；必填：否；默认值：Linux 下为 `available_parallelism().clamp(1, 8)`，其他平台及随机端口 `:0` 为 `1`\n- 作用：指定并发 `SO_REUSEPORT` UDP 接收循环数量。\n- 配置要求：\n  - 必须为大于等于 `1` 的整数。\n  - 大于 `1` 时要求操作系统支持 `SO_REUSEPORT`。\n- 运行影响：\n  - 在 Linux 等支持 `SO_REUSEPORT` 哈希分发的平台上，可并行分担高并发 UDP 收包压力。\n  - 通常保持自动选择即可：worker 数与可用 CPU 数一致时吞吐与尾延迟较为均衡，UDP 流量特别高时适当增加可能进一步提升吞吐。\n  - 总缓冲容量约为 `workers × socket_buffer_size`，worker 越多，过载时排队的请求也越多。",
+    socket_buffer_size:
+      "- 类型：`string` 或 `integer`；必填：否；默认值：`128kb`\n- 作用：设置每个 worker socket 的接收与发送缓冲区（`SO_RCVBUF` / `SO_SNDBUF`）大小。\n- 配置要求：\n  - 纯字节数，或带二进制单位的大小，单位不区分大小写，如 `64kb`、`128KiB`、`1mb`。\n  - 必须大于 `0` 且不超过 `4mb`。\n- 运行影响：\n  - 通常无需配置，默认值适合大多数部署。\n  - 极高并发、突发流量或出现 UDP 接收缓冲区丢包时，可考虑调大到 `256kb` 或 `512kb`。\n  - 缓冲区越大越能吸收突发、减少丢包，但内存占用更多，过载时尾延迟也更高。",
   },
   tcp_server: {
     entry:
@@ -65,7 +69,9 @@ export const zhCNDocs = {
     concurrent:
       "- 类型：`integer`；必填：否；默认值：`1`\n- 取值范围：实际运行时会限制在 `1..=32`，且不会超过 upstream 数量。\n- 建议范围：`2..=8`；更高值适合高级观测或特殊部署。\n- 作用：定义多上游模式下的并发查询扇出数。\n- 运行影响：\n  - 值越大，多上游竞争越积极，但同时会增加上游请求量。",
     response_selection:
-      "- 类型：`string`；必填：否；默认值：`balanced`\n- 可选值：`fastest`、`balanced`、`prefer_positive`、`consensus`\n- 作用：定义并发上游返回多个响应时的选择策略。\n- 运行影响：\n  - `fastest`：第一个成功返回的 DNS 响应胜出。\n  - `balanced`：正向响应立即胜出；负向响应会短暂等待可能的正向响应。\n  - `prefer_positive`：正向响应优先；负向响应需要等待本轮并发完成。\n  - `consensus`：正向响应优先；负向响应需要兼容结果确认。",
+      "- 类型：`string`；必填：否；默认值：`balanced`\n- 可选值：`fastest`、`balanced`、`prefer_positive`、`consensus`\n- 作用：定义并发上游返回多个响应时的选择策略。\n- 运行影响：\n  - `fastest`：第一个成功返回的 DNS 响应胜出。\n  - `balanced`：正向响应立即胜出；负向响应会短暂等待可能的正向响应。\n  - `prefer_positive`：正向响应优先；负向响应需要等待本轮并发完成。\n  - `consensus`：正向响应优先；负向响应需要兼容结果确认。\n  - 命中 `bogus_answer_ips` 的应答会被提前丢弃，不参与以上任何策略。",
+    bogus_answer_ips:
+      "- 类型：`string` 或 `array`；必填：否；默认值：关闭\n- 支持单个 IP、CIDR 和 `&规则文件`。每个字符串可用逗号或空白分隔多条规则。\n- 启动或重载时，`forward` 校验内联规则并读取规则文件。省略字段可关闭过滤，`null` 和空规则列表会导致插件构建失败。\n- Answer 区任一 A/AAAA 命中就丢弃整份应答。丢弃的应答不会写入缓存。\n- 默认 `concurrent: 1` 每次只查询一个上游。配置两个上游和 `concurrent: 2` 后，两者可同时参与裁决。没有剩余候选时，`forward` 返回错误，可由 `fallback` 接管。\n- 部分上游用 `0.0.0.0` 表示预期的广告拦截。需要保留该行为时，请避开覆盖该地址的规则。",
     upstreams:
       "- 类型：`array`；必填：是；默认值：无\n- 作用：定义一个或多个上游目标。\n- 运行影响：\n  - 数组长度为 `1` 时使用单上游模式。\n  - 数组长度大于 `1` 时使用竞争式查询模式。",
     short_circuit:
@@ -578,7 +584,7 @@ export const zhCNDocs = {
     args: '`any_match` 的 `args` 为 matcher 表达式列表。\n\n- 类型：`array[string]`；必填：是；默认值：无\n- 支持元素：\n  - matcher tag 引用（如 `"$match_tag"`）\n  - 快捷 matcher 表达式（如 `"qname domain:example.com"`）\n  - 取反 matcher 表达式（如 `"!$has_resp"`）\n- 运行影响：\n  - 按配置顺序依次判断，命中任意一个后立即短路返回 `true`。\n  - 全部不命中时返回 `false`。',
   },
   qname: {
-    args: "`qname` 的 `args` 采用规则列表形式，列表中的每个元素均独立生效。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义域名匹配规则来源。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 当前请求中的任意问题域名命中任一规则时，matcher 返回 `true`。",
+    args: "`qname` 的 `args` 采用规则列表形式，列表中的每个元素均独立生效。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义域名匹配规则来源。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 当前请求中的任意问题域名命中任一规则时，matcher 返回 `true`。\n  - 无效域名规则会汇总告警并跳过。",
   },
   question: {
     args: '- `args`\n  - 类型：`array[string]`；必填：是；默认值：无\n  - 作用：使用 `"$provider_tag"` 形式引用实现了 `contains_question` 的 provider。',
@@ -588,6 +594,14 @@ export const zhCNDocs = {
   },
   qclass: {
     args: "`qclass` 的 `args` 为类别列表。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义允许命中的查询类别集合。\n- 同时支持枚举文本和十进制数值，例如 `IN` / `CH` / `HS` 或 `1` / `3` / `4`；同一个列表中可以混用两种格式。\n- 未知或未来扩展类别可继续使用数值形式匹配。\n- 运行影响：\n  - 请求中的任意问题类别命中配置集合时返回 `true`。",
+  },
+  edns0opt: {
+    codes:
+      "`codes` 为 EDNS0 option code 列表。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义需要存在的 EDNS0 option code 集合。\n- 支持整数与十进制数字字符串（例如 `8` 与 `\"8\"` 等价），可在同一列表中混用，统一按 u16 校验；不提供 code 别名。\n- 运行影响：\n  - 列表为空时配置解析失败，不会静默生成永不命中的 matcher。",
+    require:
+      "- 类型：`string`；必填：否；默认值：`any`\n- 支持取值：\n  - `any`：任一配置 code 存在即命中\n  - `all`：全部配置 code 都必须存在\n- 运行影响：只影响多个 code 之间的组合判断方式。",
+    source:
+      "- 类型：`string`；必填：否；默认值：`request`\n- 支持取值：\n  - `request`：读取请求 OPT\n  - `response`：读取响应 OPT\n- 运行影响：\n  - `source: response` 且上下文中尚无响应时返回 `false`。",
   },
   client_ip: {
     args: "`client_ip` 的 `args` 采用规则列表形式。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义客户端来源地址匹配条件。\n- 支持元素：\n  - 单个 IP\n  - CIDR\n  - `ip_set` 引用\n- 运行影响：\n  - 只要客户端来源地址命中任一规则，matcher 即返回 `true`。",
@@ -599,7 +613,7 @@ export const zhCNDocs = {
     args: "`ptr_ip` 的 `args` 采用规则列表形式。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义 PTR 请求名解析出的地址匹配条件。\n- 支持元素：\n  - 单个 IP\n  - CIDR\n  - `ip_set` 引用\n- 运行影响：\n  - 仅对 PTR 查询生效。\n  - PTR 请求名解析出的地址命中任一规则时返回 `true`。",
   },
   cname: {
-    args: "`cname` 的 `args` 采用规则列表形式。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义 CNAME 目标名称匹配条件。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 只检查响应中的 CNAME 目标。\n  - 任一 CNAME 目标命中时返回 `true`。",
+    args: "`cname` 的 `args` 采用规则列表形式。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义 CNAME 目标名称匹配条件。\n- 支持元素：\n  - 域名表达式（支持 `full:`、`domain:`、`keyword:`、`regexp:`，无前缀时按 `domain:` 处理）\n  - 具备域名匹配能力的 provider 引用，例如 `domain_set`、`geosite`\n  - 文件引用\n- 运行影响：\n  - 只检查响应中的 CNAME 目标。\n  - 任一 CNAME 目标命中时返回 `true`。\n  - 无效域名规则会汇总告警并跳过。",
   },
   rcode: {
     args: "`rcode` 的 `args` 为 rcode 列表。\n\n- 类型：`array`；必填：是；默认值：无\n- 作用：定义可命中的响应码集合。\n- 同时支持枚举文本和十进制数值，例如 `NOERROR` / `SERVFAIL` / `NXDOMAIN` 或 `0` / `2` / `3`；同一个列表中可以混用两种格式。\n- 未知或未来扩展响应码可继续使用数值形式匹配。\n- 运行影响：\n  - 仅当上下文中已有响应且 rcode 命中配置集合时返回 `true`。",
@@ -655,15 +669,15 @@ export const zhCNDocs = {
     args: "无独立配置字段。",
   },
   domain_set: {
-    exps: "- 类型：`array`；必填：否；默认值：空数组\n- 作用：定义内联域名表达式列表。\n- 支持内容：\n  - `full:`\n  - `domain:`\n  - `keyword:`\n  - `regexp:`\n  - 无前缀域名（按 `domain:` 处理）\n- 运行影响：\n  - 在初始化阶段编译为可直接匹配的规则集合。",
+    exps: "- 类型：`array`；必填：否；默认值：空数组\n- 作用：定义内联域名表达式列表。\n- 支持内容：\n  - `full:`\n  - `domain:`\n  - `keyword:`\n  - `regexp:`\n  - 无前缀域名（按 `domain:` 处理）\n- 运行影响：\n  - 在初始化阶段编译为可直接匹配的规则集合。\n  - 无效域名规则会汇总告警并跳过。",
     files:
-      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：指定外部规则文件路径列表。\n- 文件要求：\n  - 每行一条规则。\n  - 空行与注释行会被忽略。\n- 运行影响：\n  - 文件内容会在初始化或 `reload_provider` 时重新读取，并编译进当前 provider 的本地 matcher。",
+      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：指定外部规则文件路径列表。\n- 文件要求：\n  - 每行一条规则。\n  - 空行与注释行会被忽略。\n- 运行影响：\n  - 文件内容会在初始化或 `reload_provider` 时重新读取，并编译进当前 provider 的本地 matcher。\n  - 无效域名规则会汇总告警并跳过；若全部规则无效，reload 保留上次非空快照。",
     sets: "- 类型：`array`；必填：否；默认值：空数组\n- 作用：引用其它具备域名匹配能力的 provider。\n- 约束：\n  - 允许引用任意具备域名匹配能力的 provider，例如 `domain_set`、`geosite`、`adguard_rule`。\n- 运行影响：\n  - 当前 provider 只保存被引用 provider 的稳定句柄，不复制其规则。\n  - 下游 provider 单独 reload 后，当前 `domain_set` 无需 reload 即可看到新结果。",
   },
   dynamic_domain_set: {
-    path: "- 类型：`string`；必填：是；默认值：无\n- 作用：指定该 provider 管理的本地规则文件路径。\n- 文件要求：\n  - machine-managed：由插件维护，不保留手写注释。\n  - 一行一条规则，支持 `full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名（按 `domain:` 解析）。\n  - 空行与 `#` 开头的注释行在加载时忽略。\n- 运行影响：\n  - 文件不存在时自动创建。\n  - 文件存在时会在启动和 `reload_provider` 时重新读取。\n  - 外部手工编辑文件不会被自动感知，需要手动 reload。",
+    path: "- 类型：`string`；必填：是；默认值：无\n- 作用：指定该 provider 管理的本地规则文件路径。\n- 文件要求：\n  - machine-managed：由插件维护，不保留手写注释。\n  - 一行一条规则，支持 `full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名（按 `domain:` 解析）。\n  - 空行与 `#` 开头的注释行在加载时忽略。\n- 运行影响：\n  - 文件不存在时自动创建。\n  - 文件存在时会在启动和 `reload_provider` 时重新读取。\n  - 无效规则会告警并跳过；若全部规则无效，reload 保留上次非空快照。\n  - 外部手工编辑文件不会被自动感知，需要手动 reload。",
     bootstrap_rules:
-      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：当 `path` 文件不存在时写入的初始规则。\n- 支持内容：`full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名。\n- 运行影响：\n  - 文件已存在时该字段不生效。\n  - 仅用于首次 bootstrap，后续追加请通过 `learn_domain` 或管理 API。",
+      "- 类型：`array`；必填：否；默认值：空数组\n- 作用：当 `path` 文件不存在时写入的初始规则。\n- 支持内容：`full:`、`domain:`、`keyword:`、`regexp:` 与无前缀域名。\n- 运行影响：\n  - 文件已存在时该字段不生效。\n  - 仅用于首次 bootstrap，后续追加请通过 `learn_domain` 或管理 API。\n  - 无效初始规则会告警并跳过。",
     queue_size:
       "- 类型：`integer`；必填：否；默认值：`1024`\n- 配置要求：必须大于 0。\n- 作用：定义自动学习从请求路径到后台写线程的有界队列大小。\n- 运行影响：队列满时新增 append 会阻塞或被丢弃，取决于上游调用方。",
     batch_size:

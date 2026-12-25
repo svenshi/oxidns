@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2025 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::core::rule_matcher::{
-    DomainRuleMatcher, IpPrefixMatcher, IpRuleFamily, split_domain_rule_expression,
-};
+use super::config::DomainRuleInputs;
+use crate::core::rule_matcher::{DomainRuleMatcher, IpPrefixMatcher, IpRuleFamily};
 use crate::infra::error::{DnsError, Result as DnsResult};
 use crate::infra::io::{LineClassifier, TextSource};
 
@@ -27,40 +26,32 @@ pub(crate) fn parse_ip_prefix_matcher(
 }
 
 pub(crate) fn parse_domain_rules_and_set_tags(
-    raw_rules: Vec<String>,
+    mut input: DomainRuleInputs,
     field: &str,
+    tag: &str,
 ) -> DnsResult<(DomainRuleMatcher, Vec<String>)> {
-    let (inline_rules, set_tags, files) = split_rule_sources(raw_rules);
+    if !input.has_input {
+        return Err(DnsError::plugin(format!(
+            "{field} matcher requires at least one domain rule or domain_set tag"
+        )));
+    }
+    let (inline_rules, set_tags, files) = split_rule_sources(input.rules);
 
     let mut domain_rules = DomainRuleMatcher::default();
     TextSource::new(field, &inline_rules, &files)
-        .scan(&LineClassifier::new(&["#"]), |line| {
+        .scan(&LineClassifier::new(&["#"]), |line| -> DnsResult<()> {
             if line.annotations().blank || line.annotations().leading_comment.is_some() {
                 return Ok(());
             }
-            let (kind, value) = split_domain_rule_expression(line.trimmed());
-            domain_rules
-                .add_rule(kind, value, "")
-                .map_err(|error| format!("invalid {field} domain rule: {error}"))
+            input
+                .diagnostics
+                .add_expression(&mut domain_rules, line.trimmed(), line.location());
+            Ok(())
         })
         .map_err(|error| DnsError::plugin(error.to_string()))?;
+    input.diagnostics.log(tag, field);
     domain_rules.finalize().map_err(DnsError::plugin)?;
     Ok((domain_rules, set_tags))
-}
-
-pub(crate) fn validate_non_empty_domain_rules_or_set_tags(
-    field: &str,
-    domain_rules: &DomainRuleMatcher,
-    set_tags: &[String],
-    set_name: &str,
-) -> DnsResult<()> {
-    if !domain_rules.has_rules() && set_tags.is_empty() {
-        return Err(DnsError::plugin(format!(
-            "{} matcher requires at least one domain rule or {} tag",
-            field, set_name
-        )));
-    }
-    Ok(())
 }
 
 pub(crate) fn parse_ip_rules_and_set_tags(
@@ -68,16 +59,24 @@ pub(crate) fn parse_ip_rules_and_set_tags(
     field: &str,
 ) -> DnsResult<(IpPrefixMatcher, Vec<String>)> {
     let (inline_rules, set_tags, files) = split_rule_sources(raw_rules);
-    let (v4, v6) = count_ip_capacities(&inline_rules, &files, field)?;
+    Ok((compile_ip_rules(&inline_rules, &files, field)?, set_tags))
+}
+
+pub(crate) fn compile_ip_rules(
+    inline_rules: &[String],
+    files: &[String],
+    field: &str,
+) -> DnsResult<IpPrefixMatcher> {
+    let (v4, v6) = count_ip_capacities(inline_rules, files, field)?;
     let mut matcher = IpPrefixMatcher::default();
     matcher.reserve_rules(v4, v6);
-    scan_ip_rules(field, &inline_rules, &files, |rule| {
+    scan_ip_rules(field, inline_rules, files, |rule| {
         matcher
             .add_rule(rule)
             .map_err(|error| format!("invalid {field} IP rule '{rule}': {error}"))
     })?;
     matcher.finalize_compact();
-    Ok((matcher, set_tags))
+    Ok(matcher)
 }
 
 pub(crate) fn validate_non_empty_ip_rules_or_set_tags(

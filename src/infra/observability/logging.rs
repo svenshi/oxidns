@@ -162,7 +162,7 @@ where
         let elapsed_ms = AppClock::elapsed_millis();
         let elapsed_secs = elapsed_ms / 1000;
         let elapsed_sub_ms = elapsed_ms % 1000;
-        let zoned = Timestamp::now().to_zoned(self.timezone.clone());
+        let zoned = Timestamp::now().to_zoned_datetime(self.timezone.clone());
         write!(
             &mut writer,
             "{} T+{}.{:03} {} {}",

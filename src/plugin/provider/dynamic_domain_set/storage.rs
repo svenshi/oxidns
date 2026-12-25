@@ -13,14 +13,16 @@ use fs2::FileExt;
 use super::rules::{DynamicDomainRuleKind, canonicalize_rule};
 use crate::infra::error::{DnsError, Result as DnsResult};
 use crate::infra::io::{LineClassifier, TextSource};
+use crate::plugin::domain_rules::DomainRuleDiagnostics;
 
-pub(super) fn read_rule_file(path: &Path) -> DnsResult<Vec<Arc<str>>> {
+pub(super) fn read_rule_file(path: &Path, tag: &str) -> DnsResult<(Vec<Arc<str>>, usize)> {
     if !path.exists() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let files = vec![path.display().to_string()];
     let mut rules = Vec::new();
     let mut seen = HashSet::new();
+    let mut diagnostics = DomainRuleDiagnostics::default();
     TextSource::new("dynamic_domain_set.rules", &[], &files)
         .scan(&LineClassifier::new(&["#"]), |line| -> DnsResult<()> {
             if line.annotations().blank || line.annotations().leading_comment.is_some() {
@@ -29,11 +31,17 @@ pub(super) fn read_rule_file(path: &Path) -> DnsResult<Vec<Arc<str>>> {
             // Existing text files follow `domain_set` semantics: bare domains
             // mean suffix-domain rules. Auto-learned exact rules are written
             // with an explicit `full:` prefix.
-            let rule = canonicalize_rule(
-                line.trimmed(),
-                DynamicDomainRuleKind::Domain,
-                line.location(),
-            )?;
+            let (rule, warning) =
+                match canonicalize_rule(line.trimmed(), DynamicDomainRuleKind::Domain) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        diagnostics.invalid(line.location(), line.trimmed(), &error);
+                        return Ok(());
+                    }
+                };
+            if let Some(reason) = warning {
+                diagnostics.suspicious(line.location(), line.trimmed(), reason);
+            }
             let rule: Arc<str> = Arc::from(rule);
             if seen.insert(rule.clone()) {
                 rules.push(rule);
@@ -43,7 +51,8 @@ pub(super) fn read_rule_file(path: &Path) -> DnsResult<Vec<Arc<str>>> {
         .map_err(|error| {
             DnsError::plugin(format!("failed to load dynamic domain rules: {error}"))
         })?;
-    Ok(rules)
+    diagnostics.log(tag, "dynamic_domain_set");
+    Ok((rules, diagnostics.skipped()))
 }
 
 pub(super) fn append_rule_file<T: AsRef<str>>(path: &Path, rules: &[T]) -> DnsResult<()> {

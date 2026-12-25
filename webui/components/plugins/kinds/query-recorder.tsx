@@ -1944,6 +1944,12 @@ function DistributionCard({
                       color: "var(--foreground)",
                       fontSize: 12,
                     }}
+                    itemStyle={{
+                      color: "var(--popover-foreground)",
+                    }}
+                    labelStyle={{
+                      color: "var(--popover-foreground)",
+                    }}
                     formatter={(value: number, _name, props) => [
                       t(WEBUI.queryRecorder.timesWithPercent, {
                         count: value,

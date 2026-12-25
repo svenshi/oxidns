@@ -358,8 +358,9 @@ mod tests {
     }
 
     fn dummy_server_config() -> ServerConfig {
-        crate::infra::network::tls_config::install_default_provider();
-        ServerConfig::builder()
+        ServerConfig::builder_with_provider(crate::infra::network::tls_config::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_cert_resolver(Arc::new(RejectingResolver))
     }

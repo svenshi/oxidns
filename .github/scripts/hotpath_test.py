@@ -16,8 +16,9 @@ def raw(kind='native', iterations=10):
     routine = {'name': hotpath.ROUTINE, 'calls': iterations, 'sampled_calls': iterations,
                'total': '1.25 µs'}
     return {
-        'version': 'test-version', 'meta': {'run': kind, 'rustc': 'test-rustc', 'os': 'linux-x86_64'},
-        'user_metadata': {'criterion_benchmark': 'group/test', 'criterion_iterations': str(iterations)},
+        'version': 'test-version',
+        'meta': {'run': kind, 'rustc': 'test-rustc', 'os': 'linux-x86_64',
+                 'criterion': {'benchmark': 'group/test', 'iterations': iterations, 'version': '0.8'}},
         'functions_timing': {'data': [
             {'name': 'hotpath::criterion::bench', 'calls': 1, 'total': '90 s'}, routine]},
         'functions_alloc': {'description': 'Cumulative allocation bytes during each function call (including nested calls).',
@@ -49,17 +50,23 @@ class ReportTest(unittest.TestCase):
 
     def test_reject_stale_wrong_and_sampled_reports(self):
         for metadata in [
-            {'criterion_benchmark': 'wrong', 'criterion_iterations': '10'},
-            {'criterion_benchmark': 'group/test', 'criterion_iterations': '9'},
+            {'benchmark': 'wrong', 'iterations': 10},
+            {'benchmark': 'group/test', 'iterations': 9},
         ]:
             report = raw()
-            report['user_metadata'] = metadata
+            report['meta']['criterion'] = metadata
             with self.assertRaises(ValueError):
                 hotpath.validate(report, 'group/test', 10, 'native')
         report = raw()
         report['functions_timing']['data'][1]['sampled_calls'] = 1
         with self.assertRaises(ValueError):
             hotpath.validate(report, 'group/test', 10, 'native')
+
+    def test_validate_legacy_criterion_metadata(self):
+        report = raw()
+        del report['meta']['criterion']
+        report['user_metadata'] = {'criterion_benchmark': 'group/test', 'criterion_iterations': '10'}
+        hotpath.validate(report, 'group/test', 10, 'native')
 
     def test_missing_or_duplicate_routine_is_an_error(self):
         for rows in ([], [raw()['functions_alloc']['data'][0]] * 2):
@@ -108,10 +115,9 @@ class ReportTest(unittest.TestCase):
         self.assertIsNotNone(hotpath.compatibility(report, combined()))
 
     def test_changed_fixture_tool_or_iterations_is_not_comparable(self):
-        for group, field in [('provenance', 'fixture_sha256'), ('provenance', 'profile'),
-                             ('provenance', 'features'), ('native', 'version')]:
+        for field in ('fixture_sha256', 'profile', 'features'):
             current = combined()
-            current[group][field] = 'changed'
+            current['provenance'][field] = 'changed'
             self.assertIsNotNone(hotpath.compatibility(current, combined()))
         current = combined()
         current['iterations'] = 20
@@ -127,6 +133,7 @@ class ReportTest(unittest.TestCase):
             baseline.mkdir()
             previous = combined()
             changed = copy.deepcopy(previous)
+            changed['native']['version'] = changed['callgrind']['version'] = 'new-version'
             changed['callgrind']['functions_icount']['data'][0]['total'] = '24,690'
             (baseline / 'case.json').write_text(json.dumps(previous))
             (current / 'case.json').write_text(json.dumps(changed))
@@ -173,6 +180,24 @@ class CatalogTest(unittest.TestCase):
 
 
 class GateTest(unittest.TestCase):
+    def test_pr_requires_the_exact_target_revision(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            head, base = root / 'head', root / 'base'
+            head.mkdir()
+            base.mkdir()
+            previous, current = combined(), combined()
+            previous['provenance']['revision'] = 'a' * 40
+            current['provenance']['revision'] = 'b' * 40
+            (base / 'case.json').write_text(json.dumps(previous))
+            (head / 'case.json').write_text(json.dumps(current))
+            assessment = hotpath.assess(head, base, baseline_branch='v1.8.0', expected_revision='c' * 40)
+            self.assertEqual(assessment['status'], 'skipped')
+            self.assertEqual(assessment['rows'][0]['reason'], 'baseline revision changed')
+            assessment = hotpath.assess(head, base, baseline_branch='v1.8.0', expected_revision='a' * 40)
+            self.assertEqual(assessment['status'], 'passed')
+            self.assertIn('Baseline branch: `v1.8.0`', hotpath.render(assessment))
+
     def test_threshold_boundaries_and_zero_baseline(self):
         rule = {'percent': 3, 'absolute': 0}
         self.assertEqual(hotpath.change(103, 100, rule)['status'], 'stable')
@@ -199,7 +224,7 @@ class GateTest(unittest.TestCase):
             changed['native']['functions_alloc']['data'][0]['total'] = '0 B'
             (current / 'case.json').write_text(json.dumps(changed))
             assessment = hotpath.assess(current, baseline)
-            self.assertEqual(assessment['status'], 'failed')
+            self.assertEqual(assessment['status'], 'regressed')
             self.assertEqual(assessment['counts']['regression'], 1)
             summary = hotpath.render(assessment)
             self.assertIn('🔴 ↑ +100.00%', summary)
@@ -215,7 +240,7 @@ class GateTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hotpath.validate_policy(rules)
 
-    def test_cli_exits_nonzero_but_preserves_report_on_regression(self):
+    def test_cli_succeeds_and_preserves_report_on_regression(self):
         import subprocess
         import sys
         with tempfile.TemporaryDirectory() as temporary:
@@ -232,12 +257,50 @@ class GateTest(unittest.TestCase):
             result = subprocess.run([sys.executable, hotpath.__file__, 'gate', str(head),
                                      '--baseline', str(base), '--output', str(output)],
                                     text=True, capture_output=True)
-            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            assessment = json.loads(output.read_text())
+            self.assertEqual(assessment['status'], 'regressed')
+            self.assertEqual(assessment['counts']['regression'], 1)
+            self.assertIn('⚠️ Performance regressions detected', result.stdout)
+            self.assertIn('🔴 ↑ +100.00%', result.stdout)
+
+    def test_cli_fails_on_missing_or_invalid_current_reports(self):
+        import sys
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            head = root / 'head'
+            head.mkdir()
+            output = root / 'gate/result.json'
+            command = [sys.executable, hotpath.__file__, 'gate', str(head), '--output', str(output)]
+            result = subprocess.run(command, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
             self.assertEqual(json.loads(output.read_text())['status'], 'failed')
-            self.assertIn('🔴 Performance gate failed', result.stdout)
+            invalid = combined()
+            invalid['native']['functions_timing']['data'][1]['calls'] = 0
+            (head / 'case.json').write_text(json.dumps(invalid))
+            result = subprocess.run(command, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('incomplete or sampled routine measurements', result.stderr)
 
 
 class BaselineDownloadTest(unittest.TestCase):
+    def test_pr_remeasures_base_when_compiler_changes(self):
+        revision = 'a' * 40
+        history = [{'databaseId': 5, 'event': 'push', 'headBranch': 'main', 'headSha': revision}]
+
+        def download(command, **kwargs):
+            root = Path(command[command.index('--dir') + 1])
+            (root / 'case.json').write_text(json.dumps(combined()))
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'baseline'
+            with patch.object(hotpath.subprocess, 'check_output', side_effect=[
+                    'rustc 1.101.0', json.dumps(history)]):
+                with patch.object(hotpath.subprocess, 'run', side_effect=download):
+                    hotpath.download_baseline('main', 'suite', output, revision)
+            self.assertFalse(output.exists())
+
     def test_skip_pr_and_partial_download_then_use_scheduled_baseline(self):
         history = [
             {'databaseId': 30, 'event': 'pull_request'},
@@ -245,6 +308,7 @@ class BaselineDownloadTest(unittest.TestCase):
             {'databaseId': 10, 'event': 'schedule'},
             {'databaseId': 5, 'event': 'push'},
         ]
+        history = [{**candidate, 'headBranch': 'main', 'headSha': 'a' * 40} for candidate in history]
         attempts = []
 
         def download(command, **kwargs):
@@ -262,9 +326,46 @@ class BaselineDownloadTest(unittest.TestCase):
             with patch.object(hotpath.subprocess, 'check_output', return_value=json.dumps(history)) as query:
                 with patch.object(hotpath.subprocess, 'run', side_effect=download):
                     hotpath.download_baseline('main', 'message_codec', output)
-            self.assertIn('--branch', query.call_args.args[0])
+            command = query.call_args.args[0]
+            self.assertEqual(command[command.index('--branch') + 1], 'main')
+            self.assertNotIn('--commit', command)
             self.assertEqual(attempts, ['20', '10'])
             self.assertEqual([path.name for path in output.iterdir()], ['codec.json'])
+
+    def test_pr_never_downloads_a_different_branch_or_revision(self):
+        revision = 'a' * 40
+        history = [
+            {'databaseId': 30, 'event': 'push', 'headBranch': 'main', 'headSha': revision},
+            {'databaseId': 20, 'event': 'push', 'headBranch': 'v1.8.0', 'headSha': 'b' * 40},
+            {'databaseId': 10, 'event': 'pull_request', 'headBranch': 'v1.8.0', 'headSha': revision},
+            {'databaseId': 5, 'event': 'workflow_dispatch', 'headBranch': 'v1.8.0', 'headSha': revision},
+        ]
+
+        def download(command, **kwargs):
+            root = Path(command[command.index('--dir') + 1])
+            (root / 'codec.json').write_text(json.dumps(combined()))
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'baseline'
+            with patch.object(hotpath.subprocess, 'check_output', side_effect=[
+                    'rustc test-rustc', json.dumps(history)]) as query:
+                with patch.object(hotpath.subprocess, 'run', side_effect=download) as fetch:
+                    hotpath.download_baseline('v1.8.0', 'message_codec', output, revision)
+            command = query.call_args.args[0]
+            self.assertEqual(command[command.index('--branch') + 1], 'v1.8.0')
+            self.assertEqual(command[command.index('--commit') + 1], revision)
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.args[0][3], '5')
+            self.assertTrue((output / 'codec.json').is_file())
+
+            with patch.object(hotpath.subprocess, 'check_output', side_effect=[
+                    'rustc test-rustc', json.dumps(history[:-1])]):
+                with patch.object(hotpath.subprocess, 'run') as fetch:
+                    missing = Path(temporary) / 'missing'
+                    hotpath.download_baseline('v1.8.0', 'message_codec', missing, revision)
+            fetch.assert_not_called()
+            self.assertFalse(missing.exists())
 
 
 if __name__ == '__main__':

@@ -253,6 +253,7 @@ export const zhCNWebui = {
     stale: "过期可用",
     truncated: "截断响应",
     noTtl: "无 TTL",
+    incompleteAnswer: "不完整别名响应",
     lowPositiveTtl: "正响应 TTL 过低",
     started: "已启动",
     success: "成功",
@@ -263,6 +264,8 @@ export const zhCNWebui = {
     collapse: "还原详情宽度",
     expandLabel: "放大",
     collapseLabel: "还原",
+    expandHeader: "展开标题栏",
+    collapseHeader: "收起标题栏",
     closeDetail: "关闭详情",
   },
   pluginDelete: {
@@ -924,6 +927,8 @@ export const zhCNWebui = {
     uptimeS: "{s}秒",
   },
   logs: {
+    copy: "复制日志",
+    copyBlocked: "无法访问剪贴板，已选中日志。请按 Ctrl+C 或 ⌘C 复制。",
     connected: "已连接",
     disconnected: "断开",
     allLevels: "全部级别",

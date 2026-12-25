@@ -38,6 +38,18 @@ export const zhCNPluginDefined = {
           description: "指定 UDP 监听地址。",
           example: "0.0.0.0:53",
         },
+        workers: {
+          label: "并发 Worker 数",
+          description:
+            "指定并发 SO_REUSEPORT UDP 接收循环数；省略时 Linux 默认按 CPU 核心数自动设为 1~8，其他平台或随机端口 :0 默认为 1。",
+          example: "4",
+        },
+        socket_buffer_size: {
+          label: "Socket 缓冲区大小",
+          description:
+            "每个 worker socket 的收发缓冲区大小，如 128kb、256KiB、1mb；默认 128 KiB，最大 4 MiB，通常无需配置。",
+          example: "256kb",
+        },
       },
       metrics: {
         labels: {
@@ -337,6 +349,16 @@ export const zhCNPluginDefined = {
             consensus: "负向共识",
           },
         },
+        bogus_answer_ips: {
+          label: "虚假应答地址",
+          description:
+            "支持单个 IP、CIDR 和规则文件。Answer 区任一 A/AAAA 命中就丢弃整份应答。默认每次查询一个上游，多上游竞争需要提高并发上游数。",
+          example: "0.0.0.0/8",
+        },
+        "bogus_answer_ips[]": {
+          label: "输入值",
+          example: "0.0.0.0",
+        },
         upstreams: {
           label: "上游列表",
           description: "定义一个或多个上游目标。",
@@ -445,26 +467,40 @@ export const zhCNPluginDefined = {
           forward_success_total: "成功",
           forward_error_total: "失败",
           forward_timeout_total: "超时",
+          forward_incomplete_alias_selected_total: "不完整别名响应",
+          forward_bogus_answer_total: "虚假应答丢弃",
           forward_latency_count: "延迟样本",
           forward_latency_sum_ms: "延迟累计(ms)",
           forward_upstream_query_total: "上游查询",
           forward_upstream_success_total: "上游成功",
           forward_upstream_error_total: "上游失败",
           forward_upstream_timeout_total: "上游超时",
+          forward_upstream_bogus_total: "上游虚假应答丢弃",
+          forward_upstream_adopted_total: "上游应答被采用",
           forward_upstream_latency_count: "上游延迟样本",
           forward_upstream_latency_sum_ms: "上游延迟累计(ms)",
         },
         help: {
           forward_query_total: "转发执行器发起的查询总数。",
-          forward_success_total: "成功获得上游响应的查询总数。",
-          forward_error_total: "上游返回错误或无法获得响应的查询总数。",
+          forward_success_total:
+            "被 forward 插件选中作为应答来源的转发查询总数；后续 executor 仍可能修改或替换该应答。",
+          forward_error_total: "未能选出 DNS 应答的转发查询总数。",
           forward_timeout_total: "因超时未得到上游响应的查询总数。",
+          forward_incomplete_alias_selected_total:
+            "并发选择模式（balanced、prefer_positive、consensus）将不完整的 CNAME 别名响应作为最佳结果选中的次数；单上游与 fastest 模式不统计。",
+          forward_bogus_answer_total:
+            "因 answer 中的地址命中 bogus_answer_ips 而被丢弃的上游应答总数。",
           forward_latency_count: "纳入延迟统计的已完成查询数。",
           forward_latency_sum_ms: "所有已完成转发查询的总延迟（毫秒）。",
           forward_upstream_query_total: "向该上游发起的请求总数。",
-          forward_upstream_success_total: "该上游返回成功响应的次数。",
+          forward_upstream_success_total:
+            "收到该上游 DNS 应答的次数，包括被过滤丢弃的应答。",
           forward_upstream_error_total: "该上游请求失败的次数。",
           forward_upstream_timeout_total: "该上游请求超时的次数。",
+          forward_upstream_bogus_total:
+            "该上游应答因 answer 中的地址命中 bogus_answer_ips 而被丢弃的次数。",
+          forward_upstream_adopted_total:
+            "该上游的应答被 forward 插件选中作为应答来源的次数；后续 executor 仍可能修改或替换该应答，失败查询与被丢弃的应答不计入。",
           forward_upstream_latency_count: "纳入该上游延迟统计的请求数。",
           forward_upstream_latency_sum_ms: "该上游所有请求的总延迟（毫秒）。",
         },
@@ -546,7 +582,7 @@ export const zhCNPluginDefined = {
           cache_expired_total: "查找时发现并移除过期条目的次数。",
           cache_insert_total: "缓存条目插入或更新的总次数。",
           cache_skip_total:
-            "因写入策略（截断响应、无 TTL、正响应 TTL 过低）而跳过缓存的响应总数。",
+            "因写入策略（截断响应、无 TTL、不完整别名响应、正响应 TTL 过低）而跳过缓存的响应总数。",
           cache_lazy_refresh_total:
             "Lazy Cache 后台刷新尝试总数（按结果：started / success / failed）。",
           cache_entry_count: "当前缓存中的条目数量。",
@@ -2246,6 +2282,42 @@ export const zhCNPluginDefined = {
       },
       quickSetup: {
         paramPlaceholder: "IN 或 1",
+      },
+    },
+    edns0opt: {
+      name: "EDNS0 Option",
+      description: "按请求或响应 OPT 中的 EDNS0 option code 存在性匹配",
+      fields: {
+        codes: {
+          label: "Option Code",
+          description:
+            '必填且不能为空；定义需要存在的 EDNS0 option code 集合。整数与十进制数字字符串（如 8 与 "8"）等价，可在同一列表中混用，统一按 u16 校验。',
+          example: "8\n12",
+        },
+        "codes[]": {
+          label: "输入值",
+          example: "8",
+        },
+        require: {
+          label: "匹配要求",
+          description:
+            "any（默认）表示任一 code 存在即命中；all 表示全部 code 都必须存在。",
+          options: {
+            any: "任一",
+            all: "全部",
+          },
+        },
+        source: {
+          label: "匹配对象",
+          description: "request（默认）匹配请求 OPT；response 匹配响应 OPT。",
+          options: {
+            request: "请求",
+            response: "响应",
+          },
+        },
+      },
+      quickSetup: {
+        paramPlaceholder: "8,12",
       },
     },
     client_ip: {

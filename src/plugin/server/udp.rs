@@ -24,13 +24,29 @@ use crate::infra::error::{DnsError, Result};
 use crate::infra::network::listen::{self, parse_listen_addr};
 use crate::infra::network::transport::udp::UdpServerTransport;
 use crate::infra::observability::metrics::{register_metric_source, unregister_metric_source};
+use crate::infra::system::parse_byte_size;
 use crate::plugin::dependency::DependencySpec;
 use crate::plugin::server::{RequestHandle, Server, ServerMetrics};
 use crate::plugin::{Plugin, PluginFactory};
 use crate::plugin_factory;
 
 const UDP_RECV_BUFFER_SIZE: usize = 65_535;
-const UDP_SOCKET_BUFFER_SIZE: usize = 64 * 1024;
+/// Default `SO_RCVBUF` / `SO_SNDBUF` size of each UDP listener socket.
+const DEFAULT_UDP_SOCKET_BUFFER_SIZE: usize = 128 * 1024;
+/// Largest accepted `socket_buffer_size`.
+const MAX_UDP_SOCKET_BUFFER_SIZE: usize = 4 * 1024 * 1024;
+#[cfg(any(target_os = "linux", test))]
+const MAX_DEFAULT_UDP_WORKERS: usize = 8;
+
+const SUPPORTS_REUSE_PORT: bool = cfg!(all(
+    unix,
+    not(any(
+        target_os = "solaris",
+        target_os = "illumos",
+        target_os = "cygwin",
+        target_os = "wasi"
+    ))
+));
 
 /// UDP server configuration
 #[derive(Deserialize)]
@@ -49,6 +65,32 @@ pub struct UdpServerConfig {
     /// - Must be a valid listen address or validation will fail.
     /// - Ensure the port is not occupied by other UDP listeners.
     listen: String,
+
+    /// Number of concurrent `SO_REUSEPORT` UDP receive loops.
+    ///
+    /// Defaults to `available_parallelism().clamp(1, 8)` on Linux (where the
+    /// kernel hash-distributes unicast UDP datagrams across `SO_REUSEPORT`
+    /// sockets) and `1` on other platforms or when binding ephemeral port `0`.
+    #[serde(default)]
+    workers: Option<usize>,
+
+    /// `SO_RCVBUF` and `SO_SNDBUF` size of each worker socket.
+    ///
+    /// Accepts a byte count or a size with a case-insensitive binary unit
+    /// (`64kb`, `256KiB`, `1mb`). Defaults to 128 KiB, which suits most
+    /// deployments; at most 4 MiB. Larger buffers absorb bursts and reduce
+    /// drops, but use more memory and raise tail latency under overload.
+    #[serde(default)]
+    socket_buffer_size: Option<SocketBufferSize>,
+}
+
+/// `socket_buffer_size` as written in the config: a byte count or a size
+/// string such as `"256kb"`.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SocketBufferSize {
+    Bytes(u64),
+    Text(String),
 }
 
 /// UDP DNS server plugin
@@ -56,10 +98,12 @@ pub struct UdpServerConfig {
 pub struct UdpServer {
     tag: String,
     listen: SocketAddr,
+    workers: usize,
+    socket_buffer_size: usize,
     request_handle: Arc<RequestHandle>,
     metrics: Arc<ServerMetrics>,
     shutdown_tx: watch::Sender<bool>,
-    task_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    task_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 impl std::fmt::Debug for UdpServer {
@@ -67,37 +111,109 @@ impl std::fmt::Debug for UdpServer {
         f.debug_struct("UdpServer")
             .field("tag", &self.tag)
             .field("listen", &self.listen)
+            .field("workers", &self.workers)
+            .field("socket_buffer_size", &self.socket_buffer_size)
             .finish()
     }
 }
 
+fn resolve_worker_count(configured: Option<usize>, listen: SocketAddr) -> Result<usize> {
+    if let Some(workers) = configured {
+        if workers == 0 {
+            return Err(DnsError::plugin("UDP Server workers must be >= 1"));
+        }
+        if listen.port() == 0 {
+            return Ok(1);
+        }
+        if workers > 1 && !SUPPORTS_REUSE_PORT {
+            return Err(DnsError::plugin(
+                "UDP Server workers > 1 requires SO_REUSEPORT support on this platform",
+            ));
+        }
+        return Ok(workers);
+    }
+
+    if listen.port() == 0 {
+        return Ok(1);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Ok(std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, MAX_DEFAULT_UDP_WORKERS))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(1)
+    }
+}
+
+fn resolve_socket_buffer_size(configured: Option<&SocketBufferSize>) -> Result<usize> {
+    let bytes = match configured {
+        None => return Ok(DEFAULT_UDP_SOCKET_BUFFER_SIZE),
+        Some(SocketBufferSize::Bytes(bytes)) => *bytes,
+        Some(SocketBufferSize::Text(text)) => parse_byte_size(text).map_err(|e| {
+            DnsError::plugin(format!(
+                "Invalid UDP Server socket_buffer_size '{}': {}",
+                text, e
+            ))
+        })?,
+    };
+    if bytes == 0 {
+        return Err(DnsError::plugin(
+            "UDP Server socket_buffer_size must be greater than 0",
+        ));
+    }
+    if bytes > MAX_UDP_SOCKET_BUFFER_SIZE as u64 {
+        return Err(DnsError::plugin(format!(
+            "UDP Server socket_buffer_size {} bytes exceeds the maximum of 4 MiB",
+            bytes
+        )));
+    }
+    Ok(bytes as usize)
+}
+
 impl UdpServer {
-    fn spawn_server_task(
+    fn spawn_server_tasks(
         &self,
-        startup_tx: Option<oneshot::Sender<std::result::Result<(), String>>>,
-    ) -> Result<()> {
-        let mut task_slot = self
-            .task_handle
+        wait_startup: bool,
+    ) -> Result<Vec<oneshot::Receiver<std::result::Result<(), String>>>> {
+        let mut handles = self
+            .task_handles
             .lock()
             .map_err(|_| DnsError::runtime("UDP server task lock poisoned"))?;
 
-        if task_slot.is_some() {
-            if let Some(startup_tx) = startup_tx {
-                let _ = startup_tx.send(Ok(()));
-            }
-            return Ok(());
+        if !handles.is_empty() {
+            return Ok(Vec::new());
         }
 
-        let addr = self.listen;
-        let handler = self.request_handle.clone();
-        let shutdown_rx = self.shutdown_tx.subscribe();
-        *task_slot = Some(tokio::spawn(run_server(
-            addr,
-            handler,
-            shutdown_rx,
-            startup_tx,
-        )));
-        Ok(())
+        let worker_count = self.workers.max(1);
+        let mut startup_rxs = Vec::with_capacity(if wait_startup { worker_count } else { 0 });
+        for worker_id in 0..worker_count {
+            let addr = self.listen;
+            let socket_buffer_size = self.socket_buffer_size;
+            let handler = self.request_handle.clone();
+            let shutdown_rx = self.shutdown_tx.subscribe();
+            let startup_tx = if wait_startup {
+                let (tx, rx) = oneshot::channel();
+                startup_rxs.push(rx);
+                Some(tx)
+            } else {
+                None
+            };
+            handles.push(tokio::spawn(run_server(
+                addr,
+                socket_buffer_size,
+                worker_id,
+                handler,
+                shutdown_rx,
+                startup_tx,
+            )));
+        }
+        Ok(startup_rxs)
     }
 }
 
@@ -110,21 +226,32 @@ impl Plugin for UdpServer {
     async fn init(&mut self, _context: &crate::plugin::PluginInitContext<'_>) -> Result<()> {
         register_metric_source(self.metrics.clone())?;
         let result = async {
-            let (startup_tx, startup_rx) = oneshot::channel();
-            self.spawn_server_task(Some(startup_tx))?;
-            match startup_rx.await {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(e)) => Err(DnsError::plugin(e)),
-                Err(_) => Err(DnsError::plugin(
-                    "UDP server startup channel closed unexpectedly",
-                )),
+            let startup_rxs = self.spawn_server_tasks(true)?;
+            for startup_rx in startup_rxs {
+                match startup_rx.await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => return Err(DnsError::plugin(e)),
+                    Err(_) => {
+                        return Err(DnsError::plugin(
+                            "UDP server startup channel closed unexpectedly",
+                        ));
+                    }
+                }
             }
+            Ok(())
         }
         .await;
         if result.is_err() {
             // A plugin whose init fails is not installed in the runtime, so it
-            // must release its own metric registration and startup task.
+            // must release its own metric registration and startup tasks.
             let _ = self.destroy().await;
+        } else {
+            info!(
+                listen = %self.listen,
+                workers = self.workers,
+                socket_buffer_size = self.socket_buffer_size,
+                "UDP server listening"
+            );
         }
         result
     }
@@ -132,13 +259,23 @@ impl Plugin for UdpServer {
     async fn destroy(&self) -> Result<()> {
         unregister_metric_source(&self.tag);
         let _ = self.shutdown_tx.send(true);
-        let handle = self
-            .task_handle
-            .lock()
-            .map_err(|_| DnsError::runtime("UDP server task lock poisoned"))?
-            .take();
-        if let Some(handle) = handle {
+        let handles = {
+            let mut guard = self
+                .task_handles
+                .lock()
+                .map_err(|_| DnsError::runtime("UDP server task lock poisoned"))?;
+            std::mem::take(&mut *guard)
+        };
+        let worker_count = handles.len();
+        for handle in handles {
             let _ = handle.await;
+        }
+        if worker_count > 0 {
+            info!(
+                listen = %self.listen,
+                workers = worker_count,
+                "UDP server stopped"
+            );
         }
         Ok(())
     }
@@ -146,9 +283,13 @@ impl Plugin for UdpServer {
 
 impl Server for UdpServer {
     fn run(&self) {
-        debug!(listen = %self.listen, "Spawning UDP server task");
-        if let Err(e) = self.spawn_server_task(None) {
-            error!(plugin = %self.tag, error = %e, "Failed to spawn UDP server task");
+        debug!(
+            listen = %self.listen,
+            workers = self.workers,
+            "Spawning UDP server tasks"
+        );
+        if let Err(e) = self.spawn_server_tasks(false) {
+            error!(plugin = %self.tag, error = %e, "Failed to spawn UDP server tasks");
         }
     }
 }
@@ -161,18 +302,23 @@ impl Server for UdpServer {
 #[hotpath::measure]
 async fn run_server(
     addr: SocketAddr,
+    socket_buffer_size: usize,
+    worker_id: usize,
     handler: Arc<RequestHandle>,
     mut shutdown_rx: watch::Receiver<bool>,
     startup_tx: Option<oneshot::Sender<std::result::Result<(), String>>>,
 ) {
     let mut startup_tx = startup_tx;
-    let socket = match build_udp_socket(addr) {
+    let socket = match build_udp_socket_with_buffer(addr, socket_buffer_size) {
         Ok(s) => s,
         Err(e) => {
             if let Some(tx) = startup_tx.take() {
                 let _ = tx.send(Err(format!("Failed to bind UDP socket to {}: {}", addr, e)));
             }
-            error!("Failed to bind UDP socket to {}: {}", addr, e);
+            error!(
+                worker = worker_id,
+                "Failed to bind UDP socket to {}: {}", addr, e
+            );
             return;
         }
     };
@@ -187,7 +333,7 @@ async fn run_server(
             if let Some(tx) = startup_tx.take() {
                 let _ = tx.send(Err(message.clone()));
             }
-            error!("{message}");
+            error!(worker = worker_id, "{message}");
             return;
         }
     };
@@ -195,8 +341,7 @@ async fn run_server(
     if let Some(tx) = startup_tx.take() {
         let _ = tx.send(Ok(()));
     }
-    info!(listen = %addr, "UDP server listening");
-    debug!("UDP server event loop started on {}", addr);
+    debug!(listen = %addr, worker = worker_id, "UDP server worker listening");
 
     let mut buf = vec![0u8; UDP_RECV_BUFFER_SIZE];
     let tasks = TaskTracker::new();
@@ -256,7 +401,7 @@ async fn run_server(
 
     tasks.close();
     tasks.wait().await;
-    info!(listen = %addr, "UDP server stopped");
+    debug!(listen = %addr, worker = worker_id, "UDP server worker stopped");
 }
 
 /// Classify only the Windows notification for a previous reply to a closed
@@ -275,12 +420,20 @@ fn is_client_port_unreachable(error: &DnsError) -> bool {
 
 /// Build a UDP socket with reuse_address and reuse_port options when available
 ///
-/// Creates a socket optimized for DNS server workloads with port reuse enabled.
+/// Creates a socket optimized for DNS server workloads with port reuse enabled
+/// and the default socket buffer size.
 pub fn build_udp_socket(addr: SocketAddr) -> Result<StdUdpSocket> {
-    listen::build_udp_socket(addr, configure_udp_socket)
+    build_udp_socket_with_buffer(addr, DEFAULT_UDP_SOCKET_BUFFER_SIZE)
 }
 
-fn configure_udp_socket(sock: &Socket) {
+fn build_udp_socket_with_buffer(
+    addr: SocketAddr,
+    socket_buffer_size: usize,
+) -> Result<StdUdpSocket> {
+    listen::build_udp_socket(addr, |sock| configure_udp_socket(sock, socket_buffer_size))
+}
+
+fn configure_udp_socket(sock: &Socket, socket_buffer_size: usize) {
     #[cfg(all(
         unix,
         not(any(
@@ -291,7 +444,8 @@ fn configure_udp_socket(sock: &Socket) {
         ))
     ))]
     let _ = sock.set_reuse_port(true);
-    let _ = sock.set_recv_buffer_size(UDP_SOCKET_BUFFER_SIZE);
+    let _ = sock.set_recv_buffer_size(socket_buffer_size);
+    let _ = sock.set_send_buffer_size(socket_buffer_size);
 }
 
 /// Factory for creating UDP server plugin instances
@@ -330,6 +484,10 @@ impl PluginFactory for UdpServerFactory {
             ))
         })?;
 
+        let workers = resolve_worker_count(udp_config.workers, listen)?;
+        let socket_buffer_size =
+            resolve_socket_buffer_size(udp_config.socket_buffer_size.as_ref())?;
+
         // Resolve and type-check the entry executor using contextual
         // diagnostics.
         let entry_executor = init_context.executor("args.entry", &udp_config.entry)?;
@@ -340,13 +498,15 @@ impl PluginFactory for UdpServerFactory {
             UdpServer {
                 tag: plugin_config.tag.clone(),
                 listen,
+                workers,
+                socket_buffer_size,
                 request_handle: Arc::new(RequestHandle {
                     entry_executor,
                     metrics: Some(metrics.clone()),
                 }),
                 metrics,
                 shutdown_tx: watch::channel(false).0,
-                task_handle: Mutex::new(None),
+                task_handles: Mutex::new(Vec::new()),
             },
         )))
     }
@@ -445,13 +605,15 @@ mod tests {
         let mut server = UdpServer {
             tag: tag.clone(),
             listen: blocker.local_addr().unwrap().as_socket().unwrap(),
+            workers: 1,
+            socket_buffer_size: DEFAULT_UDP_SOCKET_BUFFER_SIZE,
             request_handle: Arc::new(RequestHandle {
                 entry_executor: executor.into(),
                 metrics: None,
             }),
             metrics: Arc::new(ServerMetrics::new(tag.clone(), "udp")),
             shutdown_tx: watch::channel(false).0,
-            task_handle: Mutex::new(None),
+            task_handles: Mutex::new(Vec::new()),
         };
         let create_context = PluginCreateContext::default();
         let context = PluginInitContext::new(test_registry(), tag, &create_context);
@@ -460,10 +622,156 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert!(error.to_string().contains("Failed to bind UDP socket"));
-        assert!(server.task_handle.lock().unwrap().is_none());
+        assert!(server.task_handles.lock().unwrap().is_empty());
         assert!(
             !crate::infra::observability::metrics::render_prometheus_metrics()
                 .contains("udp_failed_startup")
         );
+    }
+
+    #[test]
+    fn test_resolve_worker_count_bounds_and_validation() {
+        let fixed_port: SocketAddr = "0.0.0.0:53".parse().unwrap();
+        let ephemeral_port: SocketAddr = "127.0.0.1:0".parse().unwrap();
+
+        assert!(resolve_worker_count(Some(0), fixed_port).is_err());
+        assert_eq!(resolve_worker_count(Some(1), fixed_port).unwrap(), 1);
+        assert_eq!(resolve_worker_count(Some(4), ephemeral_port).unwrap(), 1);
+        assert_eq!(resolve_worker_count(None, ephemeral_port).unwrap(), 1);
+
+        if SUPPORTS_REUSE_PORT {
+            assert_eq!(resolve_worker_count(Some(4), fixed_port).unwrap(), 4);
+        } else {
+            assert!(resolve_worker_count(Some(4), fixed_port).is_err());
+        }
+
+        let default_workers = resolve_worker_count(None, fixed_port).unwrap();
+        if cfg!(target_os = "linux") {
+            assert!((1..=MAX_DEFAULT_UDP_WORKERS).contains(&default_workers));
+        } else {
+            assert_eq!(default_workers, 1);
+        }
+    }
+
+    #[test]
+    fn test_udp_factory_rejects_zero_workers() {
+        let factory = UdpServerFactory {};
+        let cfg = plugin_config(
+            "udp",
+            "udp_server",
+            Some(
+                serde_yaml_ng::from_str(
+                    r#"
+entry: main_seq
+listen: "127.0.0.1:5353"
+workers: 0
+"#,
+                )
+                .unwrap(),
+            ),
+        );
+        let err = crate::plugin::test_utils::create_plugin_for_test(&factory, &cfg)
+            .err()
+            .expect("workers: 0 should be rejected")
+            .to_string();
+        assert!(
+            err.contains("workers must be >= 1"),
+            "unexpected err: {err}"
+        );
+    }
+
+    #[test]
+    fn test_resolve_socket_buffer_size_defaults_units_and_bounds() {
+        let text = |raw: &str| SocketBufferSize::Text(raw.to_string());
+        assert_eq!(resolve_socket_buffer_size(None).unwrap(), 128 * 1024);
+        for (raw, expected) in [
+            ("64kb", 64 * 1024),
+            ("128KB", 128 * 1024),
+            ("256KiB", 256 * 1024),
+            ("512 kib", 512 * 1024),
+            ("1mb", 1024 * 1024),
+            ("1MiB", 1024 * 1024),
+            ("4mb", 4 * 1024 * 1024),
+            ("262144", 262_144),
+        ] {
+            assert_eq!(
+                resolve_socket_buffer_size(Some(&text(raw))).unwrap(),
+                expected,
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            resolve_socket_buffer_size(Some(&SocketBufferSize::Bytes(65_536))).unwrap(),
+            65_536
+        );
+
+        for raw in ["", "abc", "128xb", "-1kb", "0", "0kb", "4097kb", "5mb"] {
+            assert!(
+                resolve_socket_buffer_size(Some(&text(raw))).is_err(),
+                "{raw} should be rejected"
+            );
+        }
+        assert!(resolve_socket_buffer_size(Some(&SocketBufferSize::Bytes(0))).is_err());
+        assert!(
+            resolve_socket_buffer_size(Some(&SocketBufferSize::Bytes(4 * 1024 * 1024 + 1)))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_socket_buffer_size_accepts_strings_and_byte_counts_in_yaml() {
+        for (line, expected) in [
+            ("socket_buffer_size: \"256kb\"", 256 * 1024),
+            ("socket_buffer_size: 512KiB", 512 * 1024),
+            ("socket_buffer_size: 524288", 524_288),
+            ("", 128 * 1024),
+        ] {
+            let config: UdpServerConfig =
+                serde_yaml_ng::from_str(&format!("entry: main_seq\nlisten: \":53\"\n{line}\n"))
+                    .unwrap();
+            assert_eq!(
+                resolve_socket_buffer_size(config.socket_buffer_size.as_ref()).unwrap(),
+                expected,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_udp_factory_rejects_oversized_socket_buffer() {
+        let factory = UdpServerFactory {};
+        let cfg = plugin_config(
+            "udp",
+            "udp_server",
+            Some(
+                serde_yaml_ng::from_str(
+                    r#"
+entry: main_seq
+listen: "127.0.0.1:5353"
+socket_buffer_size: "8mb"
+"#,
+                )
+                .unwrap(),
+            ),
+        );
+        let err = crate::plugin::test_utils::create_plugin_for_test(&factory, &cfg)
+            .err()
+            .expect("socket_buffer_size above 4 MiB should be rejected")
+            .to_string();
+        assert!(
+            err.contains("socket_buffer_size") && err.contains("4 MiB"),
+            "unexpected err: {err}"
+        );
+    }
+
+    #[test]
+    fn test_build_udp_socket_applies_configured_buffer_size() {
+        // Below the default Linux `rmem_max`, so the kernel keeps the value.
+        let size = 192 * 1024;
+        let socket = Socket::from(
+            build_udp_socket_with_buffer(parse_listen_addr("127.0.0.1:0").unwrap(), size).unwrap(),
+        );
+        assert!(socket.recv_buffer_size().unwrap() >= size);
+        assert!(socket.send_buffer_size().unwrap() >= size);
     }
 }

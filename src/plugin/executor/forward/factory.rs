@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use tracing::info;
 
+use super::bogus::BogusAnswerFilter;
 use super::concurrent::ConcurrentForwarder;
 use super::config::{
     MAX_CONCURRENT_QUERIES, make_default_upstream_config, parse_forward_config,
@@ -33,6 +34,10 @@ impl PluginFactory for ForwardFactory {
         let forward_config = parse_forward_config(plugin_config)?;
         let short_circuit = forward_config.short_circuit;
         let response_selection = forward_config.response_selection;
+        let bogus = BogusAnswerFilter::from_value(
+            forward_config.bogus_answer_ips.as_ref(),
+            &plugin_config.tag,
+        )?;
 
         if forward_config.upstreams.len() == 1 {
             // Single upstream configuration
@@ -50,6 +55,7 @@ impl PluginFactory for ForwardFactory {
                     tag: plugin_config.tag.clone(),
                     upstream,
                     short_circuit,
+                    bogus,
                     metrics: Arc::new(ForwardMetrics::new(plugin_config.tag.clone(), names)),
                 },
             )))
@@ -79,6 +85,7 @@ impl PluginFactory for ForwardFactory {
                     upstreams,
                     short_circuit,
                     response_selection,
+                    bogus,
                     metrics: Arc::new(ForwardMetrics::new(plugin_config.tag.clone(), names)),
                 },
             )))
@@ -108,6 +115,7 @@ impl PluginFactory for ForwardFactory {
                     tag: tag.to_string(),
                     upstream,
                     short_circuit,
+                    bogus: BogusAnswerFilter::default(),
                     metrics: Arc::new(ForwardMetrics::new(tag.to_string(), names)),
                 },
             )))
@@ -131,6 +139,7 @@ impl PluginFactory for ForwardFactory {
                     upstreams,
                     short_circuit,
                     response_selection: ResponseSelectionMode::default(),
+                    bogus: BogusAnswerFilter::default(),
                     metrics: Arc::new(ForwardMetrics::new(tag.to_string(), names)),
                 },
             )))

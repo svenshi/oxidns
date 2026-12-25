@@ -76,6 +76,7 @@ impl ApiHandler for CacheFlushHandler {
     async fn handle(&self, _request: Request<Bytes>) -> crate::api::ApiResponse {
         let cleared_entries = self.cache_map.len();
         self.cache_map.clear();
+        crate::infra::system::reclaim_memory();
         info!("cache flushed, cleared entries {}", cleared_entries);
         json_ok(
             StatusCode::OK,

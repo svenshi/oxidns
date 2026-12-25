@@ -12,6 +12,7 @@ import {
 } from "@/lib/plugin-definitions";
 
 const EXPECTED_ADVANCED_FIELDS: Record<string, string[]> = {
+  "server/udp_server": ["workers", "socket_buffer_size"],
   "server/tcp_server": ["idle_timeout"],
   "server/http_server": ["entries[].json_api", "idle_timeout", "enable_http3"],
   "server/quic_server": ["idle_timeout"],
@@ -190,7 +191,7 @@ function collectRequiredAdvancedPaths(
 
 describe("plugin advanced field classification", () => {
   it("covers the complete plugin registry with the reviewed field paths", () => {
-    expect(pluginKindDefinitions).toHaveLength(68);
+    expect(pluginKindDefinitions).toHaveLength(69);
 
     const actual = Object.fromEntries(
       pluginKindDefinitions

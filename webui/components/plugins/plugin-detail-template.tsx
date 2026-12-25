@@ -24,7 +24,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { AlertTriangle, Pencil, Pin, PinOff, Rocket, Save } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+  Pin,
+  PinOff,
+  Rocket,
+  Save,
+} from "lucide-react";
 import { shouldPersistPluginMutation, useAppStore } from "@/lib/store";
 import { extractOutboundProfileNames } from "@/lib/oxidns-config-schema";
 import { isPluginKindSupported } from "@/lib/build-capabilities";
@@ -112,6 +121,7 @@ export function PluginDetailTemplate({
     name: string;
     references: PluginReferenceImpact[];
   } | null>(null);
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
 
   const configBusy = isConfigSaving || isApplying || isRestarting;
   const normalizedNewName = newName.trim();
@@ -226,15 +236,45 @@ export function PluginDetailTemplate({
     (hasStatsContent ? 1 : 0) +
     resolvedExtraTabs.length +
     (hasMetricSeries ? 1 : 0);
+  const headerToggleLabel = t(
+    headerCollapsed
+      ? WEBUI.pluginDetail.expandHeader
+      : WEBUI.pluginDetail.collapseHeader,
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="shrink-0 border-b bg-sidebar/70">
-        <div className="mx-auto w-full max-w-6xl px-5 py-5">
+        <div
+          className={cn(
+            "mx-auto w-full max-w-6xl px-5",
+            headerCollapsed ? "py-1" : "py-5",
+          )}
+        >
           <div className="flex min-w-0 items-start gap-4 pr-14">
-            <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/12 text-primary [&_svg]:size-5">
+            <div
+              className={cn(
+                "flex shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/12 text-primary [&_svg]:size-5",
+                headerCollapsed ? "size-8" : "size-12",
+              )}
+            >
               {resolvedIcon}
             </div>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="h-7 w-7 shrink-0 text-muted-foreground"
+              aria-expanded={!headerCollapsed}
+              aria-label={headerToggleLabel}
+              title={headerToggleLabel}
+              onClick={() => setHeaderCollapsed((value) => !value)}
+            >
+              {headerCollapsed ? (
+                <ChevronRight className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </Button>
             <div className="min-w-0 flex-1 pt-0.5">
               {editingName ? (
                 <div className="space-y-1.5">
@@ -288,23 +328,25 @@ export function PluginDetailTemplate({
                   {plugin.name}
                 </SheetTitle>
               )}
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Badge
-                  variant="outline"
-                  className={cn("gap-1", pluginTypeColors[plugin.type])}
-                >
-                  {pluginTypeLabel(plugin.type, locale)}
-                </Badge>
-                <Badge variant="outline" className="bg-background/70">
-                  {definition?.name ?? plugin.pluginKind}
-                </Badge>
-                {!supported && (
-                  <Badge variant="outline" className="bg-background/70">
-                    {t(WEBUI.common.notCompiled)}
+              {!headerCollapsed && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant="outline"
+                    className={cn("gap-1", pluginTypeColors[plugin.type])}
+                  >
+                    {pluginTypeLabel(plugin.type, locale)}
                   </Badge>
-                )}
-              </div>
-              {definition?.description && (
+                  <Badge variant="outline" className="bg-background/70">
+                    {definition?.name ?? plugin.pluginKind}
+                  </Badge>
+                  {!supported && (
+                    <Badge variant="outline" className="bg-background/70">
+                      {t(WEBUI.common.notCompiled)}
+                    </Badge>
+                  )}
+                </div>
+              )}
+              {!headerCollapsed && definition?.description && (
                 <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
                   {definition.description}
                 </p>
@@ -312,7 +354,7 @@ export function PluginDetailTemplate({
             </div>
           </div>
 
-          {resolvedSummaryItems.length > 0 && (
+          {!headerCollapsed && resolvedSummaryItems.length > 0 && (
             <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
               {resolvedSummaryItems.map((item) => (
                 <SummaryItem key={item.label} item={item} />
@@ -320,42 +362,44 @@ export function PluginDetailTemplate({
             </div>
           )}
 
-          {plugin.type === "matcher" ? (
+          {!headerCollapsed && plugin.type === "matcher" ? (
             <MatcherRuntimeControl plugin={plugin} mode="detail" />
           ) : null}
-          {plugin.type === "provider" ? (
+          {!headerCollapsed && plugin.type === "provider" ? (
             <ProviderRuntimeControl plugin={plugin} mode="detail" />
           ) : null}
 
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => togglePluginPin(plugin.id)}
-            >
-              {plugin.pinned ? (
-                <>
-                  <PinOff className="mr-1.5 h-4 w-4" />
-                  {t(WEBUI.plugins.unpin)}
-                </>
-              ) : (
-                <>
-                  <Pin className="mr-1.5 h-4 w-4" />
-                  {t(WEBUI.plugins.pin)}
-                </>
-              )}
-            </Button>
-            <PluginDeleteButton
-              plugin={plugin}
-              variant="outline"
-              size="sm"
-              className="gap-1.5 text-destructive hover:text-destructive"
-              iconClassName="mr-0 h-4 w-4"
-              label={t(WEBUI.common.delete)}
-              stopPropagation={false}
-              onDeleted={onClose}
-            />
-          </div>
+          {!headerCollapsed && (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => togglePluginPin(plugin.id)}
+              >
+                {plugin.pinned ? (
+                  <>
+                    <PinOff className="mr-1.5 h-4 w-4" />
+                    {t(WEBUI.plugins.unpin)}
+                  </>
+                ) : (
+                  <>
+                    <Pin className="mr-1.5 h-4 w-4" />
+                    {t(WEBUI.plugins.pin)}
+                  </>
+                )}
+              </Button>
+              <PluginDeleteButton
+                plugin={plugin}
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-destructive hover:text-destructive"
+                iconClassName="mr-0 h-4 w-4"
+                label={t(WEBUI.common.delete)}
+                stopPropagation={false}
+                onDeleted={onClose}
+              />
+            </div>
+          )}
         </div>
       </header>
 

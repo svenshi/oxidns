@@ -252,6 +252,7 @@ export const WEBUI = {
     stale: "webui.metrics.stale",
     truncated: "webui.metrics.truncated",
     noTtl: "webui.metrics.noTtl",
+    incompleteAnswer: "webui.metrics.incompleteAnswer",
     lowPositiveTtl: "webui.metrics.lowPositiveTtl",
     started: "webui.metrics.started",
     success: "webui.metrics.success",
@@ -286,6 +287,8 @@ export const WEBUI = {
     uptimeS: "webui.dashboard.uptimeS",
   },
   logs: {
+    copy: "webui.logs.copy",
+    copyBlocked: "webui.logs.copyBlocked",
     connected: "webui.logs.connected",
     disconnected: "webui.logs.disconnected",
     allLevels: "webui.logs.allLevels",
@@ -337,6 +340,8 @@ export const WEBUI = {
     collapse: "webui.pluginDetail.collapse",
     expandLabel: "webui.pluginDetail.expandLabel",
     collapseLabel: "webui.pluginDetail.collapseLabel",
+    expandHeader: "webui.pluginDetail.expandHeader",
+    collapseHeader: "webui.pluginDetail.collapseHeader",
     closeDetail: "webui.pluginDetail.closeDetail",
   },
   pluginDelete: {

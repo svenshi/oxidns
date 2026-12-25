@@ -1741,6 +1741,44 @@ plugins:
 }
 
 #[tokio::test]
+async fn test_edns0opt_matcher_config_under_args_initialize() -> Result<()> {
+    let yaml = r#"
+log:
+  level: info
+plugins:
+  - tag: has_ecs
+    type: edns0opt
+    args:
+      codes:
+        - 8
+      require: any
+      source: request
+  - tag: has_subnet_and_padding
+    type: edns0opt
+    args:
+      codes:
+        - 8
+        - "12"
+      require: all
+      source: response
+"#;
+
+    let config = parse_config(yaml)?;
+    let registry = plugin::init(config).await?;
+
+    for tag in ["has_ecs", "has_subnet_and_padding"] {
+        let matcher = registry
+            .get_plugin(tag)
+            .unwrap_or_else(|| panic!("{} matcher should be registered", tag));
+        assert_eq!(matcher.plugin_type, PluginType::Matcher);
+        assert_eq!(matcher.plugin_name, "edns0opt");
+    }
+
+    registry.destroy().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_sequence_accept_in_jump_stops_current_and_parent_sequences() -> Result<()> {
     let yaml = r#"
 log:
@@ -3547,6 +3585,109 @@ plugins:
     let mut non_matching_ctx = make_context(registry.clone(), "api123.service.test.");
     assert!(!matcher.is_match(&mut non_matching_ctx));
 
+    registry.destroy().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_native_domain_rule_sources_tolerate_invalid_rules() -> Result<()> {
+    use oxidns::proto::rdata::CNAME;
+
+    let dir = TempDir::new()?;
+    let rules_path = dir.path().join("domains.txt");
+    fs::write(
+        &rules_path,
+        "domain:valid.example\ndomain:bad..example\nregexp:[bad\ndomain:commented.example # note\nfull:hash#tag.example\n",
+    )?;
+    let rules_path = rules_path.to_string_lossy().replace('\\', "/");
+    let yaml = format!(
+        r#"
+log:
+  level: info
+plugins:
+  - tag: domains
+    type: domain_set
+    args:
+      files: ["{rules_path}"]
+      exps: ["full:inline.example", "domain:.bad"]
+  - tag: domain_match
+    type: qname
+    args: ["$domains"]
+  - tag: file_match
+    type: qname
+    args: ["&{rules_path}", "domain:wrong.example # com", "regexp:[invalid"]
+  - tag: cname_match
+    type: cname
+    args: ["&{rules_path}", "domain:.bad"]
+  - tag: empty_match
+    type: qname
+    args: ["domain:.example", "regexp:[invalid"]
+  - tag: empty_cname
+    type: cname
+    args: ["regexp:[invalid"]
+"#
+    );
+    let registry = plugin::init(parse_config(&yaml)?).await?;
+    for tag in ["domain_match", "file_match"] {
+        let matcher = registry.get_plugin(tag).unwrap().to_matcher();
+        for name in ["valid.example", "hash#tag.example"] {
+            assert!(
+                matcher.is_match(&mut make_context(registry.clone(), name)),
+                "{tag}: {name}"
+            );
+        }
+        for name in [
+            "bad.example",
+            "commented.example",
+            "wrong.example",
+            "www.com",
+        ] {
+            assert!(
+                !matcher.is_match(&mut make_context(registry.clone(), name)),
+                "{tag}: {name}"
+            );
+        }
+    }
+    assert!(
+        registry
+            .get_plugin("domain_match")
+            .unwrap()
+            .to_matcher()
+            .is_match(&mut make_context(registry.clone(), "inline.example"))
+    );
+    assert!(
+        !registry
+            .get_plugin("empty_match")
+            .unwrap()
+            .to_matcher()
+            .is_match(&mut make_context(registry.clone(), "valid.example"))
+    );
+
+    for (target, expected) in [("valid.example", true), ("bad.example", false)] {
+        let mut context = make_context(registry.clone(), "alias.example");
+        let mut response = Message::new();
+        response.add_answer(oxidns::proto::Record::from_rdata(
+            Name::from_ascii("alias.example")?,
+            60,
+            oxidns::proto::RData::CNAME(CNAME(Name::from_ascii(target)?)),
+        ));
+        context.set_response(response);
+        assert_eq!(
+            registry
+                .get_plugin("cname_match")
+                .unwrap()
+                .to_matcher()
+                .is_match(&mut context),
+            expected
+        );
+        assert!(
+            !registry
+                .get_plugin("empty_cname")
+                .unwrap()
+                .to_matcher()
+                .is_match(&mut context)
+        );
+    }
     registry.destroy().await;
     Ok(())
 }
@@ -6311,7 +6452,7 @@ async fn connect_drain_test_client(
         } else {
             &rustls::version::TLS13
         };
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[version])
             .map_err(|error| DnsError::runtime(error.to_string()))?
@@ -6635,7 +6776,10 @@ plugins:
                 .add(cert?)
                 .map_err(|error| DnsError::runtime(error.to_string()))?;
         }
-        let mut tls = rustls::ClientConfig::builder()
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|error| DnsError::runtime(error.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         tls.alpn_protocols = vec![b"doq".to_vec()];
@@ -7205,5 +7349,72 @@ async fn test_edns_filter_upstream_scopes_and_composition() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_forward_drops_bogus_answer_and_falls_back() -> Result<()> {
+    let bogus_socket = UdpSocket::bind("127.0.0.1:0").await?;
+    let bogus_addr = bogus_socket.local_addr()?;
+    let good_socket = UdpSocket::bind("127.0.0.1:0").await?;
+    let good_addr = good_socket.local_addr()?;
+
+    let yaml = format!(
+        r#"
+plugins:
+  - tag: bogus_forward
+    type: forward
+    args:
+      bogus_answer_ips:
+        - "0.0.0.0/8"
+      upstreams: [{{addr: 'udp://{bogus_addr}'}}]
+  - tag: good_forward
+    type: forward
+    args:
+      upstreams: [{{addr: 'udp://{good_addr}'}}]
+  - tag: fb
+    type: fallback
+    args: {{primary: bogus_forward, secondary: good_forward}}
+"#
+    );
+
+    let runtime = plugin::init(parse_config(&yaml)?).await?;
+    let mut context = make_context(runtime.clone(), "bogus-fallback.test.");
+    let fallback = runtime
+        .get_plugin("fb")
+        .expect("fallback executor")
+        .to_executor();
+
+    let answer = |socket: UdpSocket, ip: Ipv4Addr| async move {
+        let mut buf = [0; 4096];
+        let (len, remote) = socket.recv_from(&mut buf).await?;
+        let request = Message::from_bytes(&buf[..len])?;
+        let mut response = request.response(Rcode::NoError);
+        response.add_answer(oxidns::proto::Record::from_rdata(
+            Name::from_ascii("bogus-fallback.test.").unwrap(),
+            60,
+            oxidns::proto::RData::A(oxidns::proto::rdata::A(ip)),
+        ));
+        socket.send_to(&response.to_bytes()?, remote).await?;
+        Ok::<_, DnsError>(())
+    };
+
+    let (step, _, _) = timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            fallback.execute(&mut context),
+            answer(bogus_socket, Ipv4Addr::UNSPECIFIED),
+            answer(good_socket, Ipv4Addr::new(192, 0, 2, 1)),
+        )
+    })
+    .await
+    .map_err(|_| DnsError::runtime("bogus fallback test timed out"))?;
+
+    assert!(matches!(step?, ExecStep::Next));
+    let response = context.response().expect("fallback response");
+    assert_eq!(
+        response.answer_ips(),
+        vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))]
+    );
+    runtime.destroy().await;
     Ok(())
 }
