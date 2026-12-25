@@ -1699,6 +1699,7 @@ dependencies = [
  "async-trait",
  "base64",
  "bytes",
+ "cc",
  "clap",
  "cronexpr",
  "crossbeam-queue",

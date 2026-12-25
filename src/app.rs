@@ -286,6 +286,7 @@ async fn run_application(options: StartConfig, config: Config) -> Result<Shutdow
     );
     info!(
         tokio_worker_threads = worker_threads,
+        allocator = crate::infra::allocator::name(),
         "Tokio runtime configured"
     );
     if let Some(level) = options.log_level {

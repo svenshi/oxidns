@@ -383,6 +383,9 @@ hotpath = ["hotpath/hotpath"]
 hotpath-alloc = ["hotpath/hotpath-alloc"]
 hotpath-callgrind = ["hotpath/hotpath-callgrind"]
 
+[build-dependencies]
+cc = "1.2"
+
 [dev-dependencies]
 hotpath = { workspace = true, features = ["criterion-0-8"] }
 tempfile = "3.23.0"
