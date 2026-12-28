@@ -254,6 +254,17 @@ title: 健康、控制、日志与升级
 
 所有字段均可省略。`github_token` 属于敏感信息，不应写入日志、截图或长期保存的请求记录。
 
+检查和安装 Nightly 时，两个请求都要指定相同的目标。每次请求独立选择版本，省略 `target` 时使用最新正式版。
+
+```json
+{
+  "target": "nightly",
+  "allow_prerelease": true
+}
+```
+
+Nightly 的 `latest_version` 来自发布标题，例如 `1.8.0-nightly.20261228+gd9e2fb36`。`apply` 会重新查询标签，只有目标版本更新或设置了 `force: true` 才会安装。要安装较早的正式版，在 `apply` 请求中指定 `"target": "latest"` 和 `"force": true`。
+
 ### `POST /api/upgrade/check`
 
 检查目标 release，返回当前版本、最新版本、是否存在更新、选中的 asset 名和 release URL。该操作不会下载或替换文件。

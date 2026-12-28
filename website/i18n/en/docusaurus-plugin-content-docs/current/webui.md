@@ -27,6 +27,16 @@ Debian packages install the service with `-c /etc/oxidns/config.yaml -d /var/lib
 
 Manual WebUI builds are only needed when building from source, developing the WebUI, or publishing static files separately through nginx or caddy.
 
+## Choose an update channel
+
+Go to **System Settings → Software Upgrade → Update channel**. The default is **Stable**. Choose **Nightly (daily build)** to check prereleases from the latest development branch. The WebUI saves your choice in the current browser. Select Nightly explicitly even if you previously enabled **Allow Pre-release Versions**.
+
+1. Switching channels clears the previous result. With **Auto-check for Updates** enabled, the WebUI checks the new channel immediately. Otherwise, select **Check for Updates**.
+2. Compare **Current Version** and **Latest Version**. Select **Upgrade Now** when an update is available. To install from a terminal, copy the **Equivalent CLI Command** at the bottom of the card.
+3. To return to stable releases, select **Stable** and check for updates. If the stable release is older than your Nightly build, the normal upgrade skips installation. To install the older release immediately, enable **Force upgrade** and select **Force Upgrade**.
+
+Online upgrades require the backend's `plugin-upgrade` feature, included in the official `standard` and `full` bundles. Your channel selection applies to checks and upgrades from this browser. Specify the target separately for each [CLI invocation](cli/upgrade.md).
+
 ## Community WebUIs
 
 Alongside the built-in WebUI, we recommend exploring these independently maintained community interfaces based on the OxiDNS management API:

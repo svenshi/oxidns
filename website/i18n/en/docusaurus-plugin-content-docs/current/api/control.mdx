@@ -254,6 +254,17 @@ These routes exist only when the binary is compiled with `plugin-upgrade`. The o
 
 Every field is optional. `github_token` is sensitive and must not be copied into logs, screenshots, or long-lived request records.
 
+Use the same target in both requests to check and install Nightly. Each request selects its own release. Omitting `target` selects the latest stable release.
+
+```json
+{
+  "target": "nightly",
+  "allow_prerelease": true
+}
+```
+
+For Nightly, `latest_version` comes from the release title, for example `1.8.0-nightly.20261228+gd9e2fb36`. The `apply` request resolves the tag again and installs the release only if it is newer or `force` is true. To install an older stable release, set `"target": "latest"` and `"force": true` in the `apply` request.
+
 ### `POST /api/upgrade/check`
 
 Checks the target release and returns the current version, latest version, update availability, selected asset name, and release URL. It does not download or replace files.

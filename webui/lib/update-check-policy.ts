@@ -11,7 +11,7 @@ export interface UpdateCheckContext {
   currentVersion: string;
   repository: string;
   bundle: string;
-  allowPrerelease: boolean;
+  target: string;
   requestOptionsFingerprint: string;
 }
 

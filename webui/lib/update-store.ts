@@ -12,6 +12,7 @@ import {
   fetchUpgradeCheck,
   fetchUpgradeStatus,
   triggerUpgradeApply,
+  type UpgradeCheckOptions,
 } from "./oxidns-api";
 import { WEBUI, tClient } from "./i18n";
 import {
@@ -32,6 +33,7 @@ const STORAGE_KEY = "oxidns:upgrade-config";
 const UPDATE_CHECK_STORAGE_KEY = "oxidns:update-check";
 
 export type UpgradeBundle = "auto" | "full" | "minimal" | "standard";
+export type UpgradeTarget = "latest" | "nightly";
 
 export interface UpgradeConfig {
   repository: string;
@@ -40,7 +42,7 @@ export interface UpgradeConfig {
   socks5: string;
   githubToken: string;
   persistGithubToken: boolean;
-  allowPrerelease: boolean;
+  target: UpgradeTarget;
   force: boolean;
   cleanupAfterUpgrade: boolean;
   autoCheck: boolean;
@@ -53,7 +55,7 @@ export const DEFAULT_UPGRADE_CONFIG: UpgradeConfig = {
   socks5: "",
   githubToken: "",
   persistGithubToken: false,
-  allowPrerelease: false,
+  target: "latest",
   force: false,
   cleanupAfterUpgrade: true,
   autoCheck: true,
@@ -125,8 +127,12 @@ function loadUpgradeConfig(): UpgradeConfig {
   return { ...DEFAULT_UPGRADE_CONFIG };
 }
 
-function saveUpgradeConfig(config: UpgradeConfig): void {
+function saveUpgradeConfig(
+  config: UpgradeConfig,
+  targetChanged: boolean,
+): void {
   try {
+    if (targetChanged) localStorage.removeItem(UPDATE_CHECK_STORAGE_KEY);
     // Persist the token only after explicit user opt-in.
     localStorage.setItem(
       STORAGE_KEY,
@@ -153,8 +159,8 @@ function pickPersistedUpgradeConfig(
     ...(config.persistGithubToken && config.githubToken !== undefined
       ? { githubToken: config.githubToken }
       : {}),
-    ...(config.allowPrerelease !== undefined
-      ? { allowPrerelease: config.allowPrerelease }
+    ...(config.target === "latest" || config.target === "nightly"
+      ? { target: config.target }
       : {}),
     ...(config.force !== undefined ? { force: config.force } : {}),
     ...(config.cleanupAfterUpgrade !== undefined
@@ -221,7 +227,7 @@ function createUpdateCheckRequestKey(
     currentVersion,
     repository: config.repository,
     bundle: config.bundle,
-    allowPrerelease: config.allowPrerelease,
+    target: config.target,
     requestOptionsFingerprint: updateCheckOptionsFingerprint([
       config.outbound,
       config.socks5,
@@ -230,14 +236,36 @@ function createUpdateCheckRequestKey(
   });
 }
 
-const initialUpdateCheck =
+function upgradeRequestOptions(config: UpgradeConfig): UpgradeCheckOptions {
+  return {
+    repository: config.repository,
+    bundle: config.bundle,
+    outbound: config.outbound || undefined,
+    socks5: config.socks5 || undefined,
+    githubToken: config.githubToken.trim() || undefined,
+    target: config.target,
+    allowPrerelease: config.target === "nightly",
+  };
+}
+
+const initialUpgradeConfig =
+  typeof window !== "undefined"
+    ? loadUpgradeConfig()
+    : { ...DEFAULT_UPGRADE_CONFIG };
+const cachedCheck =
   typeof window !== "undefined" ? loadPersistedUpdateCheck() : null;
+const initialUpdateCheck =
+  cachedCheck?.updateInfo &&
+  cachedCheck.requestKey ===
+    createUpdateCheckRequestKey(
+      cachedCheck.updateInfo.currentVersion,
+      initialUpgradeConfig,
+    )
+    ? cachedCheck
+    : null;
 
 export const useUpdateStore = create<UpdateState>((set, get) => ({
-  upgradeConfig:
-    typeof window !== "undefined"
-      ? loadUpgradeConfig()
-      : { ...DEFAULT_UPGRADE_CONFIG },
+  upgradeConfig: initialUpgradeConfig,
   updateInfo: initialUpdateCheck?.updateInfo ?? null,
   isChecking: false,
   isApplying: false,
@@ -248,13 +276,28 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   applyError: null,
 
   setUpgradeConfig: (partial) => {
-    const next = { ...get().upgradeConfig, ...partial };
-    saveUpgradeConfig(next);
-    set({ upgradeConfig: next });
+    const { upgradeConfig, isChecking, isApplying } = get();
+    const next = { ...upgradeConfig, ...partial };
+    const targetChanged = next.target !== upgradeConfig.target;
+    if (targetChanged && (isChecking || isApplying)) return;
+    saveUpgradeConfig(next, targetChanged);
+    if (targetChanged) {
+      set({
+        upgradeConfig: next,
+        updateInfo: null,
+        lastCheckedAt: null,
+        checkError: null,
+        applyError: null,
+        applyPhase: null,
+        lastAppliedVersion: null,
+      });
+    } else {
+      set({ upgradeConfig: next });
+    }
   },
 
   checkForUpdates: async (currentVersion: string) => {
-    if (get().isChecking) return;
+    if (get().isChecking || get().isApplying) return;
     const { upgradeConfig } = get();
     const requestKey = createUpdateCheckRequestKey(
       currentVersion,
@@ -265,14 +308,9 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     }
     set({ isChecking: true, checkError: null });
     try {
-      const result = await fetchUpgradeCheck({
-        repository: upgradeConfig.repository,
-        bundle: upgradeConfig.bundle,
-        outbound: upgradeConfig.outbound || undefined,
-        socks5: upgradeConfig.socks5 || undefined,
-        githubToken: upgradeConfig.githubToken.trim() || undefined,
-        allowPrerelease: upgradeConfig.allowPrerelease,
-      });
+      const result = await fetchUpgradeCheck(
+        upgradeRequestOptions(upgradeConfig),
+      );
       const updateInfo = {
         currentVersion,
         latestVersion: result.latest_version,
@@ -324,8 +362,15 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   },
 
   triggerUpgrade: async () => {
-    const { upgradeConfig, updateInfo } = get();
-    const targetVersion = updateInfo?.latestVersion ?? null;
+    const { upgradeConfig, updateInfo, isApplying, isChecking } = get();
+    if (!updateInfo || isApplying || isChecking) return;
+    const targetVersion = updateInfo.latestVersion;
+    set({
+      isApplying: true,
+      applyPhase: "requesting",
+      applyError: null,
+      lastAppliedVersion: null,
+    });
     let baseline = createProcessInstanceBaseline();
     try {
       baseline = createProcessInstanceBaseline(await fetchHealth());
@@ -334,20 +379,9 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       // a fresh uptime signature if the initial health probe is unavailable.
     }
 
-    set({
-      isApplying: true,
-      applyPhase: "requesting",
-      applyError: null,
-      lastAppliedVersion: null,
-    });
     try {
       await triggerUpgradeApply({
-        repository: upgradeConfig.repository,
-        bundle: upgradeConfig.bundle,
-        outbound: upgradeConfig.outbound || undefined,
-        socks5: upgradeConfig.socks5 || undefined,
-        githubToken: upgradeConfig.githubToken.trim() || undefined,
-        allowPrerelease: upgradeConfig.allowPrerelease,
+        ...upgradeRequestOptions(upgradeConfig),
         force: upgradeConfig.force,
         cleanup: upgradeConfig.cleanupAfterUpgrade,
       });
@@ -436,6 +470,8 @@ async function pollUpgradeCompletion({
         return status.installed_version ?? targetVersion ?? "";
       }
       if (status.state === "restarting") {
+        // The nightly tag may have advanced since the initial check.
+        targetVersion = status.installed_version ?? targetVersion;
         break;
       }
 

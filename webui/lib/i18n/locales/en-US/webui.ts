@@ -1174,9 +1174,9 @@ export const enUSWebui = {
     latestVersionLabel: "Latest Version",
     lastCheckedLabel: "Last Checked",
     notYetChecked: "Not yet checked",
-    updateFoundMsg: "New version {latest} found, currently running {current}",
+    updateFoundMsg: "Update available",
     releaseNotes: "Release Notes",
-    alreadyLatest: "Already up to date: {version}",
+    noNewerRelease: "No newer release on this channel",
     upgradeStartFailed: "Failed to start upgrade: {error}",
     upgradeFailed: "Upgrade failed or incomplete: {error}",
     checkingUpdates: "Checking…",
@@ -1225,9 +1225,9 @@ export const enUSWebui = {
       "Do not persist on shared computers, shared browser profiles, managed or temporary operations environments, plaintext HTTP across a network, or hosts where multiple people can read browser data.",
     tokenPersistenceScope:
       "Whether persisted or not, the token is sent to the current backend during check and upgrade requests. Prefer a fine-grained token with read-only access to the target repository.",
-    allowPrerelease: "Allow Pre-release Versions",
-    allowPrereleaseDesc:
-      "Includes pre-release tags such as alpha, beta, and rc",
+    updateChannel: "Update channel",
+    stableChannel: "Stable",
+    nightlyChannel: "Nightly (daily build)",
     forceUpgrade: "Force upgrade",
     forceUpgradeDesc:
       "Ignore version comparison and reinstall the selected release.",

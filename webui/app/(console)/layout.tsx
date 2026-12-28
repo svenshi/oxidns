@@ -66,7 +66,7 @@ export default function ConsoleLayout({
     JSON.stringify([
       s.upgradeConfig.repository,
       s.upgradeConfig.bundle,
-      String(s.upgradeConfig.allowPrerelease),
+      s.upgradeConfig.target,
       updateCheckOptionsFingerprint([
         s.upgradeConfig.outbound,
         s.upgradeConfig.socks5,

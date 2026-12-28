@@ -18,7 +18,7 @@ const requestKey = updateCheckRequestKey({
   currentVersion: "0.9.0",
   repository: "svenshi/oxidns",
   bundle: "full",
-  allowPrerelease: false,
+  target: "latest",
   requestOptionsFingerprint: updateCheckOptionsFingerprint(["", "", ""]),
 });
 
@@ -74,7 +74,7 @@ describe("automatic update-check policy", () => {
           currentVersion: "0.10.0",
           repository: "svenshi/oxidns",
           bundle: "full",
-          allowPrerelease: false,
+          target: "latest",
           requestOptionsFingerprint: updateCheckOptionsFingerprint([
             "",
             "",
@@ -92,7 +92,7 @@ describe("automatic update-check policy", () => {
       currentVersion: "0.9.0",
       repository: "svenshi/oxidns",
       bundle: "full",
-      allowPrerelease: false,
+      target: "latest",
       requestOptionsFingerprint: updateCheckOptionsFingerprint(["", "", ""]),
     });
     const changedToken = updateCheckRequestKey({
@@ -100,7 +100,7 @@ describe("automatic update-check policy", () => {
       currentVersion: "0.9.0",
       repository: "svenshi/oxidns",
       bundle: "full",
-      allowPrerelease: false,
+      target: "latest",
       requestOptionsFingerprint: updateCheckOptionsFingerprint([
         "",
         "",

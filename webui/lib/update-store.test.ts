@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
   fetchUpgradeCheck: vi.fn(),
+  fetchHealth: vi.fn(),
+  triggerUpgradeApply: vi.fn(),
 }));
 
 vi.mock("./oxidns-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./oxidns-api")>();
-  return { ...actual, fetchUpgradeCheck: apiMocks.fetchUpgradeCheck };
+  return { ...actual, ...apiMocks };
 });
 
 function createMemoryStorage(): Storage {
@@ -79,6 +81,49 @@ describe("update-check persistence", () => {
     await useUpdateStore.getState().checkForUpdates("0.9.0");
 
     expect(apiMocks.fetchUpgradeCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps legacy prerelease settings on the stable channel", async () => {
+    localStorage.setItem(
+      "oxidns:upgrade-config",
+      JSON.stringify({ allowPrerelease: true, bundle: "standard" }),
+    );
+    const { useUpdateStore } = await import("./update-store");
+    await useUpdateStore.getState().checkForUpdates("0.9.0");
+    expect(apiMocks.fetchUpgradeCheck).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: "latest",
+        allowPrerelease: false,
+        bundle: "standard",
+      }),
+    );
+  });
+
+  it("checks and applies the selected Nightly channel after a reload", async () => {
+    const first = await import("./update-store");
+    await first.useUpdateStore.getState().checkForUpdatesIfDue("0.9.0");
+    first.useUpdateStore.getState().setUpgradeConfig({ target: "nightly" });
+    expect(first.useUpdateStore.getState().updateInfo).toBeNull();
+    await first.useUpdateStore.getState().checkForUpdatesIfDue("0.9.0");
+    const nightly = expect.objectContaining({
+      target: "nightly",
+      allowPrerelease: true,
+    });
+    expect(apiMocks.fetchUpgradeCheck).toHaveBeenCalledTimes(2);
+    expect(apiMocks.fetchUpgradeCheck).toHaveBeenLastCalledWith(nightly);
+
+    vi.resetModules();
+    const { useUpdateStore } = await import("./update-store");
+    expect(useUpdateStore.getState().upgradeConfig.target).toBe("nightly");
+    apiMocks.triggerUpgradeApply.mockRejectedValueOnce(new Error("offline"));
+    await useUpdateStore.getState().triggerUpgrade();
+    expect(apiMocks.triggerUpgradeApply).toHaveBeenCalledWith(nightly);
+    useUpdateStore.getState().setUpgradeConfig({ target: "latest" });
+    expect(useUpdateStore.getState().updateInfo).toBeNull();
+    await useUpdateStore.getState().checkForUpdatesIfDue("0.9.0");
+    expect(apiMocks.fetchUpgradeCheck).toHaveBeenLastCalledWith(
+      expect.objectContaining({ target: "latest", allowPrerelease: false }),
+    );
   });
 
   it("invalidates the automatic cache when request credentials change", async () => {
