@@ -195,14 +195,14 @@ fn inline_eviction_waits_for_active_reader() {
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let thread_tables = t.clone();
     let thread_coordinator = coordinator.clone();
+    // Hold shared access before eviction can start.
+    let _reader_access = coordinator.read_access().unwrap();
     let handle = std::thread::spawn(move || {
         enforce_size_limit(&mut conn, &thread_tables, &thread_coordinator, Some(1), 1);
         done_tx.send(()).unwrap();
         conn
     });
 
-    // An active reader holds shared access; the deletion batch cannot start.
-    let _reader_access = coordinator.read_access().unwrap();
     assert!(
         done_rx
             .recv_timeout(std::time::Duration::from_millis(50))
