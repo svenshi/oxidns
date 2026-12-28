@@ -270,6 +270,7 @@ export const ruRUWebui = {
     stale: "Устарело",
     truncated: "Обрезанный ответ",
     noTtl: "Без TTL",
+    incompleteAnswer: "Неполный ответ с псевдонимом",
     lowPositiveTtl: "Малый положительный TTL",
     started: "Запущено",
     success: "Успех",
@@ -280,6 +281,8 @@ export const ruRUWebui = {
     collapse: "Восстановить ширину панели",
     expandLabel: "Развернуть",
     collapseLabel: "Восстановить",
+    expandHeader: "Развернуть заголовок",
+    collapseHeader: "Свернуть заголовок",
     closeDetail: "Закрыть детали",
   },
   pluginDelete: {
@@ -604,6 +607,8 @@ export const ruRUWebui = {
     memoryTailLabel: "Буфер в памяти",
     retentionLabel: "Срок хранения",
     retentionDays: "{days} дн.",
+    retentionSizeLabel: "Лимит записей",
+    retentionUnlimited: "Без ограничений",
     insightsTab: "Аналитика",
     readRecordsFailed: "Не удалось прочитать записи запросов",
     readMatcherStatsFailed: "Не удалось прочитать долю срабатываний матчера",
@@ -985,6 +990,9 @@ export const ruRUWebui = {
     uptimeS: "{s} сек.",
   },
   logs: {
+    copy: "Копировать журнал",
+    copyBlocked:
+      "Буфер обмена недоступен. Записи выделены. Нажмите Ctrl+C или ⌘C, чтобы скопировать их.",
     connected: "Подключено",
     disconnected: "Отключено",
     allLevels: "Все уровни",

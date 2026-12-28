@@ -43,6 +43,18 @@ export const ruRUPluginDefined = {
           description: "Specify the UDP listening address.",
           example: "0.0.0.0:53",
         },
+        workers: {
+          label: "Число обработчиков",
+          description:
+            "Число параллельных циклов приёма UDP через SO_REUSEPORT. По умолчанию на Linux используется от 1 до 8 обработчиков в зависимости от числа доступных процессоров, на других платформах и для порта :0 — один.",
+          example: "4",
+        },
+        socket_buffer_size: {
+          label: "Размер буфера сокета",
+          description:
+            "Размер буферов приёма и отправки каждого сокета. По умолчанию 128 КиБ, максимум 4 МиБ.",
+          example: "256kb",
+        },
       },
       metrics: {
         labels: {
@@ -377,6 +389,16 @@ export const ruRUPluginDefined = {
             consensus: "Negative consensus",
           },
         },
+        bogus_answer_ips: {
+          label: "Недопустимые адреса в ответах",
+          description:
+            "Укажите IP-адреса, сети CIDR или файлы правил. Если запись A или AAAA в секции ответов совпадает с правилом, весь ответ отбрасывается.",
+          example: "0.0.0.0/8",
+        },
+        "bogus_answer_ips[]": {
+          label: "Введите значение",
+          example: "0.0.0.0",
+        },
         upstreams: {
           label: "upstream list",
           description: "Define one or more upstream targets.",
@@ -490,12 +512,16 @@ export const ruRUPluginDefined = {
           forward_success_total: "Successful forwards",
           forward_error_total: "Forward failures",
           forward_timeout_total: "Forward timeouts",
+          forward_incomplete_alias_selected_total: "Неполные ответы с CNAME",
+          forward_bogus_answer_total: "Отброшенные ответы",
           forward_latency_count: "Latency samples",
           forward_latency_sum_ms: "Total latency (ms)",
           forward_upstream_query_total: "Upstream queries",
           forward_upstream_success_total: "Upstream successes",
           forward_upstream_error_total: "Upstream failures",
           forward_upstream_timeout_total: "Upstream timeouts",
+          forward_upstream_bogus_total: "Отброшенные ответы апстрима",
+          forward_upstream_adopted_total: "Выбранные ответы апстрима",
           forward_upstream_latency_count: "Upstream latency samples",
           forward_upstream_latency_sum_ms: "Upstream total latency (ms)",
         },
@@ -508,6 +534,10 @@ export const ruRUPluginDefined = {
             "The total number of queries for which the upstream returned an error or could not get a response.",
           forward_timeout_total:
             "The total number of queries that did not receive a response from the upstream due to timeout.",
+          forward_incomplete_alias_selected_total:
+            "Сколько раз режим balanced, prefer_positive или consensus выбрал неполный ответ с CNAME как лучший из доступных.",
+          forward_bogus_answer_total:
+            "Число ответов, отброшенных из-за совпадения адреса с bogus_answer_ips.",
           forward_latency_count:
             "The number of completed queries included in latency statistics.",
           forward_latency_sum_ms:
@@ -520,6 +550,10 @@ export const ruRUPluginDefined = {
             "The number of times this upstream request failed.",
           forward_upstream_timeout_total:
             "The number of times this upstream request has timed out.",
+          forward_upstream_bogus_total:
+            "Число ответов этого апстрима, отброшенных из-за совпадения адреса с bogus_answer_ips.",
+          forward_upstream_adopted_total:
+            "Сколько раз forward выбрал ответ этого апстрима. Последующие исполнители могут изменить или заменить ответ.",
           forward_upstream_latency_count:
             "The number of requests included in this upstream latency statistics.",
           forward_upstream_latency_sum_ms:
@@ -1358,6 +1392,12 @@ export const ruRUPluginDefined = {
           label: "Retention days",
           description:
             "Defines how many days logs are retained; expired data is periodically deleted.",
+        },
+        retention_size: {
+          label: "Лимит записей",
+          description:
+            "Максимальное число сохранённых записей. Старые записи удаляются при достижении лимита или истечении срока хранения. Оставьте поле пустым, чтобы снять ограничение.",
+          example: "1000",
         },
         cleanup_interval_hours: {
           label: "Cleanup interval (hours)",
@@ -2458,6 +2498,43 @@ export const ruRUPluginDefined = {
       },
       quickSetup: {
         paramPlaceholder: "IN or 1",
+      },
+    },
+    edns0opt: {
+      name: "Опция EDNS0",
+      description:
+        "Проверяет наличие опций EDNS0 в записи OPT запроса или ответа.",
+      fields: {
+        codes: {
+          label: "Коды опций",
+          description:
+            "Укажите хотя бы один код EDNS0. Допустимы целые числа и десятичные строки от 0 до 65535.",
+          example: "8\n12",
+        },
+        "codes[]": {
+          label: "Введите значение",
+          example: "8",
+        },
+        require: {
+          label: "Условие совпадения",
+          description:
+            "Для any достаточно одного кода. Для all нужны все указанные коды.",
+          options: {
+            any: "Любой",
+            all: "Все",
+          },
+        },
+        source: {
+          label: "Источник",
+          description: "Выберите запись OPT запроса или ответа.",
+          options: {
+            request: "Запрос",
+            response: "Ответ",
+          },
+        },
+      },
+      quickSetup: {
+        paramPlaceholder: "8,12",
       },
     },
     client_ip: {
