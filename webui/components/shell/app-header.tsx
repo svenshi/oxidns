@@ -35,7 +35,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { WEBUI } from "@/lib/i18n";
+import { getNextLocale, localeLabels, WEBUI } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 
 interface AppHeaderProps {
@@ -46,6 +46,7 @@ interface AppHeaderProps {
 export function AppHeader({ title, breadcrumbs = [] }: AppHeaderProps) {
   const { theme, setTheme } = useTheme();
   const { locale, t, toggleLocale } = useI18n();
+  const nextLocaleLabel = localeLabels[getNextLocale(locale)];
   const router = useRouter();
   const editorMode = useAppStore((s) => s.editorMode);
   const setEditorMode = useAppStore((s) => s.setEditorMode);
@@ -134,29 +135,13 @@ export function AppHeader({ title, breadcrumbs = [] }: AppHeaderProps) {
                 size="icon-sm"
                 className="rounded-md"
                 onClick={toggleLocale}
-                aria-label={t(
-                  locale === "zh-CN"
-                    ? WEBUI.locale.toggleToEnglish
-                    : WEBUI.locale.toggleToChinese,
-                )}
+                aria-label={nextLocaleLabel}
               >
                 <Languages className="h-4 w-4" />
-                <span className="sr-only">
-                  {t(
-                    locale === "zh-CN"
-                      ? WEBUI.locale.toggleToEnglish
-                      : WEBUI.locale.toggleToChinese,
-                  )}
-                </span>
+                <span className="sr-only">{nextLocaleLabel}</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>
-              {t(
-                locale === "zh-CN"
-                  ? WEBUI.locale.toggleToEnglish
-                  : WEBUI.locale.toggleToChinese,
-              )}
-            </TooltipContent>
+            <TooltipContent>{nextLocaleLabel}</TooltipContent>
           </Tooltip>
 
           <Tooltip>

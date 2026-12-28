@@ -19,6 +19,7 @@ import {
   LOCALE_STORAGE_KEY,
   WEBUI,
   getClientLocale,
+  getNextLocale,
   t as translate,
   type Locale,
   type TranslationParams,
@@ -47,7 +48,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleLocale = useCallback(() => {
-    setLocale(locale === "zh-CN" ? "en-US" : "zh-CN");
+    setLocale(getNextLocale(locale));
   }, [locale, setLocale]);
 
   const t = useCallback(
