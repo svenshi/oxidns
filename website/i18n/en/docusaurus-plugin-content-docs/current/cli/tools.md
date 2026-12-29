@@ -36,6 +36,7 @@ Behavior:
   - YAML parsing
   - schema-level config validation
   - plugin type and dependency validation
+  - `download` item validation (URL, directory, file name, and duplicate target paths)
 - Does not initialize plugins, bind listeners, or start the runtime.
 - On success, exits with code `0` and prints a short success line.
 - With `--graph`, it also prints a plain-text dependency graph in plugin initialization order.

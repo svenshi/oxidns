@@ -50,7 +50,7 @@ pub fn init(file: &Path) -> Result<Config> {
 /// Validate configuration from an on-disk YAML file.
 pub fn validate_file(path: &Path) -> Result<ConfigValidationSummary> {
     let config = init(path)?;
-    let dependency_graph = crate::plugin::analyze_configuration(&config)?;
+    let dependency_graph = crate::plugin::validate_configuration(&config)?;
     Ok(ConfigValidationSummary {
         plugin_count: config.plugins.len(),
         dependency_graph,
@@ -66,7 +66,7 @@ pub fn validate_text(text: &str) -> Result<ConfigValidationSummary> {
         ));
     }
     config.validate()?;
-    let dependency_graph = crate::plugin::analyze_configuration(&config)?;
+    let dependency_graph = crate::plugin::validate_configuration(&config)?;
     Ok(ConfigValidationSummary {
         plugin_count: config.plugins.len(),
         dependency_graph,
@@ -218,6 +218,55 @@ plugins:
         .expect_err("unknown plugin should fail");
 
         assert!(err.to_string().contains("Unknown plugin type"));
+    }
+
+    #[test]
+    fn validation_rejects_duplicate_download_targets() {
+        let yaml = r#"
+plugins:
+  - tag: dl
+    type: download
+    args:
+      downloads:
+        - url: "https://example.com/a.dat"
+          dir: "rules"
+          filename: "geosite.dat"
+        - url: "https://example.com/b.dat"
+          dir: "rules"
+          filename: "geosite.dat"
+"#;
+        let err = validate_text(yaml).expect_err("duplicate targets should fail");
+        assert!(err.to_string().contains("duplicate download target path"));
+
+        let temp = NamedTempFile::new().expect("temp file");
+        std::fs::write(temp.path(), yaml).expect("write config");
+        let err = validate_file(temp.path()).expect_err("duplicate targets should fail");
+        assert!(err.to_string().contains("duplicate download target path"));
+    }
+
+    #[test]
+    fn validation_does_not_resolve_download_outbound_profile() {
+        // Outbound profiles are only registered at startup, so validation must
+        // not fail on a profile it cannot know about yet.
+        validate_text(
+            r#"
+network:
+  outbound:
+    profiles:
+      remote:
+        resolver: system
+        proxy: none
+plugins:
+  - tag: dl
+    type: download
+    args:
+      outbound: remote
+      downloads:
+        - url: "https://example.com/a.dat"
+          dir: "rules"
+"#,
+        )
+        .expect("distinct targets should pass");
     }
 
     #[test]
