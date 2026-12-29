@@ -6,41 +6,40 @@
 import { zhCNPluginDefined } from "../zh-CN/plugin-defined";
 import type { LocaleResourceShape } from "../../types";
 
-// Explicit English fallback pending batch translation into Russian.
 export const ruRUPluginDefined = {
   pluginTypes: {
     labels: {
-      server: "Server",
-      executor: "Executor",
-      matcher: "Matcher",
-      provider: "Provider",
+      server: "Сервер",
+      executor: "Исполнитель",
+      matcher: "Матчер",
+      provider: "Провайдер",
     },
     descriptions: {
-      server: "Listener service",
-      executor: "Request processor",
-      matcher: "Matcher",
-      provider: "Data source",
+      server: "Служба прослушивания",
+      executor: "Обработчик запросов",
+      matcher: "Матчер",
+      provider: "Источник данных",
     },
     statuses: {
-      running: "Running",
-      stopped: "Stopped",
-      error: "Error",
+      running: "Работает",
+      stopped: "Остановлен",
+      error: "Ошибка",
     },
   },
   kinds: {
     udp_server: {
-      name: "UDP Server",
+      name: "UDP-сервер",
       description:
-        "Standard DNS UDP entry, handing the request to the specified executor",
+        "Стандартная точка входа DNS по UDP, передающая запрос указанному исполнителю",
       fields: {
         entry: {
-          label: "Entry executor",
+          label: "Входной исполнитель",
           description:
-            "Specify the entry executor that handles all requests for this listener, usually the sequence plug-in.",
+            "Укажите входной исполнитель, обрабатывающий все запросы этого сервера (прослушивателя) — обычно это плагин sequence.",
         },
         listen: {
-          label: "listening address",
-          description: "Specify the UDP listening address.",
+          label: "Адрес прослушивания",
+          description: "Укажите UDP-адрес прослушивания.",
           example: "0.0.0.0:53",
         },
         workers: {
@@ -58,335 +57,337 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          server_request_total: "Total requests",
-          server_completed_total: "Completed",
-          server_controlled_total: "Stopped early",
-          server_failed_total: "Failed (SERVFAIL)",
-          server_inflight: "In flight",
-          server_latency_count: "Latency samples",
-          server_latency_sum_ms: "Total latency (ms)",
+          server_request_total: "Всего запросов",
+          server_completed_total: "Завершено",
+          server_controlled_total: "Досрочно остановлено",
+          server_failed_total: "Ошибки (SERVFAIL)",
+          server_inflight: "В обработке",
+          server_latency_count: "Замеры задержки",
+          server_latency_sum_ms: "Суммарная задержка (мс)",
         },
         help: {
           server_request_total:
-            "The total number of inbound DNS requests received and processed by the server.",
+            "Общее число входящих DNS-запросов, принятых и обработанных сервером.",
           server_completed_total:
-            "The total number of requests that the executor chain has completed normally.",
+            "Общее число запросов, которые цепочка исполнителей завершила штатно.",
           server_controlled_total:
-            "The total number of requests that ended prematurely due to the executor actively stopping (stop/return).",
+            "Общее число запросов, завершившихся досрочно из-за активной остановки исполнителем (stop/return).",
           server_failed_total:
-            "The total number of requests that returned SERVFAIL due to entry executor failure.",
+            "Общее число запросов, на которые возвращён ответ SERVFAIL из-за сбоя входного исполнителя.",
           server_inflight:
-            "The number of requests currently being processed by the server.",
+            "Число запросов, которые сервер обрабатывает в данный момент.",
           server_latency_count:
-            "The number of completed requests included in server latency statistics.",
+            "Число завершённых запросов, учтённых в статистике задержки сервера.",
           server_latency_sum_ms:
-            "Total processing latency (milliseconds) of all completed requests.",
+            "Суммарная задержка обработки (в миллисекундах) всех завершённых запросов.",
         },
         derived: {
-          "latency:server": "Average latency",
-          "percent:server_failed_total/server_request_total": "Failure rate",
+          "latency:server": "Средняя задержка",
+          "percent:server_failed_total/server_request_total": "Доля ошибок",
         },
       },
     },
     tcp_server: {
-      name: "TCP / DoT Server",
+      name: "TCP / DoT-сервер",
       description:
-        "DNS over TCP; after configuring the certificate, it serves as the DoT entrance",
+        "DNS поверх TCP; после настройки сертификата работает как точка входа DoT",
       fields: {
         entry: {
-          label: "Entry executor",
+          label: "Входной исполнитель",
           description:
-            "Specifies the entry executor used when TCP or DoT requests enter the policy chain.",
+            "Указывает входной исполнитель, используемый, когда TCP- или DoT-запросы попадают в цепочку политик.",
         },
         listen: {
-          label: "listening address",
-          description: "Specify the TCP listening address.",
+          label: "Адрес прослушивания",
+          description: "Укажите TCP-адрес прослушивания.",
           example: ":53",
         },
         cert: {
-          label: "TLS certificate",
-          description: "Specify the TLS certificate file path.",
+          label: "TLS-сертификат",
+          description: "Укажите путь к файлу TLS-сертификата.",
           example: "/etc/oxidns/server.crt",
         },
         key: {
-          label: "TLS private key",
-          description: "Specify the TLS private key file path.",
+          label: "Приватный TLS-ключ",
+          description: "Укажите путь к файлу приватного TLS-ключа.",
           example: "/etc/oxidns/server.key",
         },
         idle_timeout: {
-          label: "Idle timeout (seconds)",
-          description: "Specify connection idle timeout settings.",
+          label: "Тайм-аут простоя (с)",
+          description: "Укажите тайм-аут простоя соединения.",
         },
       },
       metrics: {
         labels: {
-          server_request_total: "Total requests",
-          server_completed_total: "Completed",
-          server_controlled_total: "Stopped early",
-          server_failed_total: "Failed (SERVFAIL)",
-          server_inflight: "In flight",
-          server_latency_count: "Latency samples",
-          server_latency_sum_ms: "Total latency (ms)",
+          server_request_total: "Всего запросов",
+          server_completed_total: "Завершено",
+          server_controlled_total: "Досрочно остановлено",
+          server_failed_total: "Ошибки (SERVFAIL)",
+          server_inflight: "В обработке",
+          server_latency_count: "Замеры задержки",
+          server_latency_sum_ms: "Суммарная задержка (мс)",
         },
         help: {
           server_request_total:
-            "The total number of inbound DNS requests received and processed by the server.",
+            "Общее число входящих DNS-запросов, принятых и обработанных сервером.",
           server_completed_total:
-            "The total number of requests that the executor chain has completed normally.",
+            "Общее число запросов, которые цепочка исполнителей завершила штатно.",
           server_controlled_total:
-            "The total number of requests that ended prematurely due to the executor actively stopping (stop/return).",
+            "Общее число запросов, завершившихся досрочно из-за активной остановки исполнителем (stop/return).",
           server_failed_total:
-            "The total number of requests that returned SERVFAIL due to entry executor failure.",
+            "Общее число запросов, на которые возвращён ответ SERVFAIL из-за сбоя входного исполнителя.",
           server_inflight:
-            "The number of requests currently being processed by the server.",
+            "Число запросов, которые сервер обрабатывает в данный момент.",
           server_latency_count:
-            "The number of completed requests included in server latency statistics.",
+            "Число завершённых запросов, учтённых в статистике задержки сервера.",
           server_latency_sum_ms:
-            "Total processing latency (milliseconds) of all completed requests.",
+            "Суммарная задержка обработки (в миллисекундах) всех завершённых запросов.",
         },
         derived: {
-          "latency:server": "Average latency",
-          "percent:server_failed_total/server_request_total": "Failure rate",
+          "latency:server": "Средняя задержка",
+          "percent:server_failed_total/server_request_total": "Доля ошибок",
         },
       },
     },
     http_server: {
-      name: "HTTP / DoH Server",
+      name: "HTTP / DoH-сервер",
       description:
-        "DNS over HTTPS, supports multi-entry mapping of paths to executors",
+        "DNS поверх HTTPS; поддерживает сопоставление нескольких путей с исполнителями",
       fields: {
         entries: {
-          label: "path mapping",
-          description: "Define the mapping of HTTP paths to executors.",
+          label: "Сопоставление путей",
+          description: "Задайте сопоставление HTTP-путей с исполнителями.",
           example: '[{"path":"/dns-query","exec":"seq_main"}]',
         },
         "entries[]": {
-          label: "path mapping",
+          label: "Сопоставление путей",
         },
         "entries[].path": {
-          label: "path",
-          description: "Specify the DoH request path.",
+          label: "Путь",
+          description: "Укажите путь запроса DoH.",
           example: "/dns-query",
         },
         "entries[].exec": {
-          label: "Executor",
+          label: "Исполнитель",
           description:
-            "Specifies the executor that handles requests for this path.",
+            "Указывает исполнитель, обрабатывающий запросы по этому пути.",
           example: "seq_main",
         },
         "entries[].json_api": {
           label: "JSON DNS API",
           description:
-            "When enabled, GET requests on this path can use JSON DNS API parameters; RFC 8484 GET/POST always remains available.",
+            "При включении GET-запросы по этому пути могут использовать параметры JSON DNS API; RFC 8484 GET/POST остаётся доступным всегда.",
         },
         listen: {
-          label: "listening address",
-          description: "Specify the HTTP/HTTPS listening address.",
+          label: "Адрес прослушивания",
+          description: "Укажите HTTP/HTTPS-адрес прослушивания.",
           example: ":443",
         },
         src_ip_header: {
-          label: "Source IP Header",
+          label: "Заголовок исходного IP",
           description:
-            "Specifies the field name to read the real client source address from the request header.",
+            "Указывает имя поля, из которого берётся реальный исходный адрес клиента в заголовке запроса.",
           example: "X-Forwarded-For",
         },
         cert: {
-          label: "HTTPS certificate",
-          description: "Specify the HTTPS certificate file path.",
+          label: "HTTPS-сертификат",
+          description: "Укажите путь к файлу HTTPS-сертификата.",
           example: "/etc/oxidns/server.crt",
         },
         key: {
-          label: "HTTPS private key",
-          description: "Specify the HTTPS private key file path.",
+          label: "Приватный HTTPS-ключ",
+          description: "Укажите путь к файлу приватного HTTPS-ключа.",
           example: "/etc/oxidns/server.key",
         },
         idle_timeout: {
-          label: "Idle timeout (seconds)",
-          description: "Specifies the HTTP connection idle timeout.",
+          label: "Тайм-аут простоя (с)",
+          description: "Указывает тайм-аут простоя HTTP-соединения.",
         },
         enable_http3: {
-          label: "Enable HTTP/3",
-          description: "Specifies whether HTTP/3 is also enabled.",
+          label: "Включить HTTP/3",
+          description: "Определяет, включается ли также HTTP/3.",
         },
       },
       metrics: {
         labels: {
-          server_request_total: "Total requests",
-          server_completed_total: "Completed",
-          server_controlled_total: "Stopped early",
-          server_failed_total: "Failed (SERVFAIL)",
-          server_inflight: "In flight",
-          server_latency_count: "Latency samples",
-          server_latency_sum_ms: "Total latency (ms)",
+          server_request_total: "Всего запросов",
+          server_completed_total: "Завершено",
+          server_controlled_total: "Досрочно остановлено",
+          server_failed_total: "Ошибки (SERVFAIL)",
+          server_inflight: "В обработке",
+          server_latency_count: "Замеры задержки",
+          server_latency_sum_ms: "Суммарная задержка (мс)",
         },
         help: {
           server_request_total:
-            "The total number of inbound DNS requests received and processed by the server.",
+            "Общее число входящих DNS-запросов, принятых и обработанных сервером.",
           server_completed_total:
-            "The total number of requests that the executor chain has completed normally.",
+            "Общее число запросов, которые цепочка исполнителей завершила штатно.",
           server_controlled_total:
-            "The total number of requests that ended prematurely due to the executor actively stopping (stop/return).",
+            "Общее число запросов, завершившихся досрочно из-за активной остановки исполнителем (stop/return).",
           server_failed_total:
-            "The total number of requests that returned SERVFAIL due to entry executor failure.",
+            "Общее число запросов, на которые возвращён ответ SERVFAIL из-за сбоя входного исполнителя.",
           server_inflight:
-            "The number of requests currently being processed by the server.",
+            "Число запросов, которые сервер обрабатывает в данный момент.",
           server_latency_count:
-            "The number of completed requests included in server latency statistics.",
+            "Число завершённых запросов, учтённых в статистике задержки сервера.",
           server_latency_sum_ms:
-            "Total processing latency (milliseconds) of all completed requests.",
+            "Суммарная задержка обработки (в миллисекундах) всех завершённых запросов.",
         },
         derived: {
-          "latency:server": "Average latency",
-          "percent:server_failed_total/server_request_total": "Failure rate",
+          "latency:server": "Средняя задержка",
+          "percent:server_failed_total/server_request_total": "Доля ошибок",
         },
       },
     },
     quic_server: {
-      name: "QUIC / DoQ Server",
-      description: "DNS over QUIC portal",
+      name: "QUIC / DoQ-сервер",
+      description: "DNS поверх QUIC; служит точкой входа DoQ",
       fields: {
         entry: {
-          label: "Entry executor",
+          label: "Входной исполнитель",
           description:
-            "Specifies the entry executor used when DoQ requests enter the policy chain.",
+            "Указывает входной исполнитель, используемый, когда DoQ-запросы попадают в цепочку политик.",
         },
         listen: {
-          label: "listening address",
-          description: "Specify the QUIC listening address.",
+          label: "Адрес прослушивания",
+          description: "Укажите QUIC-адрес прослушивания.",
           example: ":853",
         },
         cert: {
-          label: "TLS certificate",
-          description: "Specify the TLS certificate file required by DoQ.",
+          label: "TLS-сертификат",
+          description: "Укажите файл TLS-сертификата, необходимый для DoQ.",
           example: "/etc/oxidns/server.crt",
         },
         key: {
-          label: "TLS private key",
-          description: "Specify the TLS private key file required by DoQ.",
+          label: "Приватный TLS-ключ",
+          description:
+            "Укажите файл приватного TLS-ключа, необходимый для DoQ.",
           example: "/etc/oxidns/server.key",
         },
         idle_timeout: {
-          label: "Idle timeout (seconds)",
-          description: "Specifies the idle timeout for the QUIC transport.",
+          label: "Тайм-аут простоя (с)",
+          description: "Указывает тайм-аут простоя транспорта QUIC.",
         },
       },
       metrics: {
         labels: {
-          server_request_total: "Total requests",
-          server_completed_total: "Completed",
-          server_controlled_total: "Stopped early",
-          server_failed_total: "Failed (SERVFAIL)",
-          server_inflight: "In flight",
-          server_latency_count: "Latency samples",
-          server_latency_sum_ms: "Total latency (ms)",
+          server_request_total: "Всего запросов",
+          server_completed_total: "Завершено",
+          server_controlled_total: "Досрочно остановлено",
+          server_failed_total: "Ошибки (SERVFAIL)",
+          server_inflight: "В обработке",
+          server_latency_count: "Замеры задержки",
+          server_latency_sum_ms: "Суммарная задержка (мс)",
         },
         help: {
           server_request_total:
-            "The total number of inbound DNS requests received and processed by the server.",
+            "Общее число входящих DNS-запросов, принятых и обработанных сервером.",
           server_completed_total:
-            "The total number of requests that the executor chain has completed normally.",
+            "Общее число запросов, которые цепочка исполнителей завершила штатно.",
           server_controlled_total:
-            "The total number of requests that ended prematurely due to the executor actively stopping (stop/return).",
+            "Общее число запросов, завершившихся досрочно из-за активной остановки исполнителем (stop/return).",
           server_failed_total:
-            "The total number of requests that returned SERVFAIL due to entry executor failure.",
+            "Общее число запросов, на которые возвращён ответ SERVFAIL из-за сбоя входного исполнителя.",
           server_inflight:
-            "The number of requests currently being processed by the server.",
+            "Число запросов, которые сервер обрабатывает в данный момент.",
           server_latency_count:
-            "The number of completed requests included in server latency statistics.",
+            "Число завершённых запросов, учтённых в статистике задержки сервера.",
           server_latency_sum_ms:
-            "Total processing latency (milliseconds) of all completed requests.",
+            "Суммарная задержка обработки (в миллисекундах) всех завершённых запросов.",
         },
         derived: {
-          "latency:server": "Average latency",
-          "percent:server_failed_total/server_request_total": "Failure rate",
+          "latency:server": "Средняя задержка",
+          "percent:server_failed_total/server_request_total": "Доля ошибок",
         },
       },
     },
     sequence: {
-      name: "Sequence",
+      name: "Последовательность",
       description:
-        "Arrange matcher and executor in order, which is the most commonly used entry executor",
+        "Выстраивает матчеры и исполнители в заданном порядке; самый распространённый входной исполнитель",
       fields: {
         args: {
-          label: "chain of rules",
-          description: "Define the chain of rules for the sequence.",
+          label: "Цепочка правил",
+          description: "Задайте цепочку правил для sequence.",
           example: "$cache_main\nmatches: !$has_resp, exec: $forward_main",
         },
         "args[]": {
-          label: "rule",
+          label: "Правило",
         },
         "args[].matches": {
-          label: "Match condition",
-          description: "Define the matching conditions for the current rule.",
+          label: "Условие сопоставления",
+          description: "Задайте условия сопоставления для текущего правила.",
           example: "$has_resp\nqname domain:example.com\n!$blocked",
         },
         "args[].matches.$matcher_ref": {
-          label: "Quote matcher",
+          label: "Ссылка на матчер",
           example: "has_resp",
         },
         "args[].matches.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "qname domain:example.com",
         },
         "args[].exec": {
-          label: "perform action",
+          label: "Выполнить действие",
           description:
-            "Defines the action to perform when the rule matches. You can reference an executor or use built-in actions such as accept, return, reject, jump, goto, mark, and set_mark. mark appends values, while set_mark replaces the complete mark set; reject accepts case-insensitive RCODE names and numeric values.",
+            "Задаёт действие, выполняемое при срабатывании правила. Можно указать исполнитель или встроенное действие: accept, return, reject, jump, goto, mark, set_mark. mark добавляет значения, а set_mark заменяет весь набор меток; reject принимает имена RCODE без учёта регистра и числовые значения.",
           example:
             "$forward_main / accept / reject SERVFAIL / mark 1,2 / set_mark 2,3 / jump seq_tag",
         },
       },
     },
     edns_filter: {
-      name: "EDNS Filter",
+      name: "Фильтр EDNS",
       description:
-        "Filter request EDNS options within the remaining chain, optionally restoring the entire request on exit.",
+        "Фильтрует EDNS-опции запроса в оставшейся цепочке; при выходе может опционально восстанавливать запрос целиком.",
       fields: {
         policy: {
-          label: "Base policy",
+          label: "Базовая политика",
           description:
-            "Preserve all, strip all, or keep only IANA-registered option codes.",
+            "Сохранить все, удалить все или оставить только коды опций, зарегистрированные IANA.",
           options: {
-            preserve: "Preserve all",
-            strip: "Strip all",
-            strip_unknown: "Keep registered only",
+            preserve: "Сохранить все",
+            strip: "Удалить все",
+            strip_unknown: "Только зарегистрированные",
           },
         },
         allowlist: {
-          label: "Allowed option codes",
+          label: "Разрешённые коды опций",
           description:
-            "Integer array (0–65535). Empty adds no restriction; otherwise keep only listed codes that survive the base policy.",
+            "Массив целых чисел (0–65535). Пустой массив не накладывает ограничений; иначе сохраняются только перечисленные коды, прошедшие базовую политику.",
         },
         denylist: {
-          label: "Denied option codes",
+          label: "Запрещённые коды опций",
           description:
-            "Integer array (0–65535), applied last with precedence over the allowlist.",
+            "Массив целых чисел (0–65535); применяется последним и имеет приоритет над списком разрешённых.",
         },
         restore_request: {
-          label: "Restore request on exit",
+          label: "Восстанавливать запрос при выходе",
           description:
-            "Restore the entire entry request, including downstream edits, by default. Disable to retain changes. Response and other context state are not rolled back.",
+            "По умолчанию при выходе восстанавливается весь входящий запрос, включая изменения последующих исполнителей. Отключите, чтобы сохранить изменения. Ответ и прочее состояние контекста не откатываются.",
         },
       },
     },
     forward: {
       name: "Forward",
-      description: "Initiate a query to one or more upstream DNS",
+      description:
+        "Отправляет запрос одному или нескольким upstream DNS-серверам",
       fields: {
         concurrent: {
-          label: "Number of concurrent upstreams",
+          label: "Число одновременных upstream",
           description:
-            "Defines the number of concurrent query fanouts in multi-upstream mode.",
+            "Задаёт число параллельных запросов в режиме нескольких upstream.",
         },
         response_selection: {
-          label: "Response selection",
+          label: "Выбор ответа",
           description:
-            "Defines how to choose a result when concurrent upstream responses disagree.",
+            "Задаёт способ выбора результата, когда одновременные ответы upstream расходятся.",
           options: {
-            fastest: "Fastest response",
-            balanced: "Balanced",
-            prefer_positive: "Prefer positive answer",
-            consensus: "Negative consensus",
+            fastest: "Самый быстрый ответ",
+            balanced: "Сбалансированный",
+            prefer_positive: "Предпочтение положительному ответу",
+            consensus: "Консенсус по отрицательным",
           },
         },
         bogus_answer_ips: {
@@ -400,107 +401,106 @@ export const ruRUPluginDefined = {
           example: "0.0.0.0",
         },
         upstreams: {
-          label: "upstream list",
-          description: "Define one or more upstream targets.",
+          label: "Список upstream",
+          description: "Задайте одну или несколько целей upstream.",
           example: "udp://1.1.1.1:53",
         },
         "upstreams[].tag": {
-          label: "upstream identifier",
+          label: "Идентификатор upstream",
           description:
-            "Provide log identification for a single upstream to facilitate troubleshooting multi-upstream competition results.",
+            "Служит для идентификации отдельного upstream в журнале, чтобы упростить диагностику при конкуренции нескольких upstream.",
           example: "cf_udp",
         },
         "upstreams[].addr": {
-          label: "upstream address",
-          description:
-            "Define the upstream address, protocol type, and target host.",
+          label: "Адрес upstream",
+          description: "Задайте адрес upstream, тип протокола и целевой узел.",
           example: "udp://1.1.1.1:53",
         },
         "upstreams[].outbound": {
-          label: "Outbound Profile",
+          label: "Профиль исходящих подключений",
           description:
-            "Reference a profile from network.outbound.profiles to inject resolver and proxy defaults into this upstream. Local dial_addr, bootstrap, and socks5 take precedence.",
+            "Укажите профиль из network.outbound.profiles, чтобы подставить в этот upstream резолвер и прокси по умолчанию. Локальные dial_addr, bootstrap и socks5 имеют приоритет.",
           example: "profile-1",
         },
         "upstreams[].dial_addr": {
-          label: "Dial-up IP",
+          label: "IP для подключения",
           description:
-            "Specify the actual connection IP, while retaining the host name in addr for SNI, Host and certificate verification; this field takes precedence when configured at the same time as bootstrap.",
+            "Указывает фактический IP для подключения; имя узла из addr сохраняется для SNI, Host и проверки сертификата. При одновременной настройке с bootstrap это поле имеет приоритет.",
           example: "203.0.113.53",
         },
         "upstreams[].port": {
-          label: "Port coverage",
-          description: "Override the protocol default port.",
+          label: "Переопределение порта",
+          description: "Переопределяет порт протокола по умолчанию.",
           example: "443",
         },
         "upstreams[].bootstrap": {
           label: "Bootstrap",
           description:
-            "Provides a bootstrap resolver for domain-based upstreams. Must be IP:port; if omitted, system resolution is used on first connection; ignored when dial_addr is also configured.",
+            "Задаёт bootstrap-резолвер для upstream с доменными именами. Должен быть в виде IP:port; если опущен, при первом подключении используется системное разрешение имён; игнорируется, если также задан dial_addr.",
           example: "8.8.8.8:53",
         },
         "upstreams[].bootstrap_version": {
-          label: "Bootstrap IP version",
-          description: "Specifies that bootstrap prefers IPv4 or IPv6.",
+          label: "Версия IP для bootstrap",
+          description:
+            "Определяет предпочтительный протокол для bootstrap: IPv4 или IPv6.",
           options: {
             "4": "IPv4",
             "6": "IPv6",
           },
         },
         "upstreams[].socks5": {
-          label: "SOCKS5 proxy",
-          description: "Specify a SOCKS5 proxy for upstream connections.",
+          label: "SOCKS5-прокси",
+          description: "Укажите SOCKS5-прокси для соединений с upstream.",
           example: "user:pass@127.0.0.1:1080",
         },
         "upstreams[].idle_timeout": {
-          label: "Connection idle timeout (seconds)",
+          label: "Тайм-аут простоя соединения (с)",
           description:
-            "Define the connection pool idle connection retention time.",
+            "Задайте время удержания простаивающих соединений в пуле.",
           example: "30",
         },
         "upstreams[].max_conns": {
-          label: "Maximum number of connections",
+          label: "Максимальное число соединений",
           description:
-            "Define the upper limit of connection pool connections, in the range 1..4096.",
+            "Задайте верхний предел числа соединений в пуле, в диапазоне 1..4096.",
           example: "256",
         },
         "upstreams[].min_conns": {
-          label: "Minimum number of connections",
+          label: "Минимальное число соединений",
           description:
-            "Define the minimum warmed connection count kept by the pool. Default is 0, range is 0..4096, and it must not exceed max_conns.",
+            "Задайте минимальное число заранее прогретых соединений, удерживаемых пулом. По умолчанию 0, диапазон 0..4096; не должно превышать max_conns.",
         },
         "upstreams[].insecure_skip_verify": {
-          label: "Skip TLS check",
-          description:
-            "Controls whether TLS certificate verification is skipped.",
+          label: "Пропустить проверку TLS",
+          description: "Определяет, пропускается ли проверка TLS-сертификата.",
         },
         "upstreams[].timeout": {
-          label: "Query timeout",
-          description: "Define a single upstream query timeout.",
+          label: "Тайм-аут запроса",
+          description: "Задайте тайм-аут запроса к отдельному upstream.",
           example: "3s",
         },
         "upstreams[].enable_pipeline": {
-          label: "Enable Pipeline",
-          description: "Control the TCP or DoT pipeline.",
+          label: "Включить конвейерную обработку",
+          description: "Включает конвейерную обработку для TCP или DoT.",
         },
         "upstreams[].enable_http3": {
-          label: "Enable HTTP/3",
-          description: "Controls whether DoH uses HTTP/3.",
+          label: "Включить HTTP/3",
+          description: "Определяет, использует ли DoH протокол HTTP/3.",
         },
         "upstreams[].so_mark": {
           label: "SO_MARK",
-          description: "Set Linux SO_MARK.",
+          description: "Задаёт параметр Linux SO_MARK.",
           example: "100",
         },
         "upstreams[].bind_to_device": {
-          label: "Bind network card",
-          description: "Set Linux SO_BINDTODEVICE.",
+          label: "Привязать к сетевому интерфейсу",
+          description: "Задаёт параметр Linux SO_BINDTODEVICE.",
           example: "eth0",
         },
         short_circuit: {
-          label: "Stop subsequent execution after success",
+          label: "Останавливать дальнейшее выполнение при успехе",
           description:
-            "Controls whether to stop the subsequent executor chain immediately after receiving a successful upstream response.",
+            "Определяет, следует ли сразу останавливать последующую цепочку исполнителей после получения успешного ответа upstream.",
         },
       },
       quickSetup: {
@@ -508,116 +508,117 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          forward_query_total: "Forwarded queries",
-          forward_success_total: "Successful forwards",
-          forward_error_total: "Forward failures",
-          forward_timeout_total: "Forward timeouts",
+          forward_query_total: "Запросы Forward",
+          forward_success_total: "Успешные запросы Forward",
+          forward_error_total: "Ошибки Forward",
+          forward_timeout_total: "Тайм-ауты Forward",
           forward_incomplete_alias_selected_total: "Неполные ответы с CNAME",
           forward_bogus_answer_total: "Отброшенные ответы",
-          forward_latency_count: "Latency samples",
-          forward_latency_sum_ms: "Total latency (ms)",
-          forward_upstream_query_total: "Upstream queries",
-          forward_upstream_success_total: "Upstream successes",
-          forward_upstream_error_total: "Upstream failures",
-          forward_upstream_timeout_total: "Upstream timeouts",
+          forward_latency_count: "Замеры задержки",
+          forward_latency_sum_ms: "Суммарная задержка (мс)",
+          forward_upstream_query_total: "Запросы upstream",
+          forward_upstream_success_total: "Успешные запросы upstream",
+          forward_upstream_error_total: "Ошибки upstream",
+          forward_upstream_timeout_total: "Тайм-ауты upstream",
           forward_upstream_bogus_total: "Отброшенные ответы апстрима",
           forward_upstream_adopted_total: "Выбранные ответы апстрима",
-          forward_upstream_latency_count: "Upstream latency samples",
-          forward_upstream_latency_sum_ms: "Upstream total latency (ms)",
+          forward_upstream_latency_count: "Замеры задержки upstream",
+          forward_upstream_latency_sum_ms: "Суммарная задержка upstream (мс)",
         },
         help: {
           forward_query_total:
-            "The total number of queries initiated by the forwarding executor.",
+            "Общее число запросов, инициированных исполнителем forward.",
           forward_success_total:
-            "The total number of queries that successfully obtained a response from the upstream.",
+            "Число запросов forward, для которых источник ответа выбран плагином forward; последующие исполнители всё ещё могут изменить или заменить ответ.",
           forward_error_total:
-            "The total number of queries for which the upstream returned an error or could not get a response.",
+            "Число запросов forward, для которых не удалось выбрать DNS-ответ.",
           forward_timeout_total:
-            "The total number of queries that did not receive a response from the upstream due to timeout.",
+            "Общее число запросов, не получивших ответа от upstream из-за тайм-аута.",
           forward_incomplete_alias_selected_total:
             "Сколько раз режим balanced, prefer_positive или consensus выбрал неполный ответ с CNAME как лучший из доступных.",
           forward_bogus_answer_total:
             "Число ответов, отброшенных из-за совпадения адреса с bogus_answer_ips.",
           forward_latency_count:
-            "The number of completed queries included in latency statistics.",
+            "Число завершённых запросов, учтённых в статистике задержки.",
           forward_latency_sum_ms:
-            "Total latency in milliseconds for all completed forwarded queries.",
+            "Суммарная задержка в миллисекундах для всех завершённых переадресованных запросов.",
           forward_upstream_query_total:
-            "The total number of requests made to this upstream.",
+            "Общее число запросов, отправленных этому upstream.",
           forward_upstream_success_total:
-            "The number of successful responses returned by this upstream.",
+            "Число DNS-ответов, полученных от этого upstream, включая отброшенные плагином forward.",
           forward_upstream_error_total:
-            "The number of times this upstream request failed.",
+            "Число сбоев запросов к этому upstream.",
           forward_upstream_timeout_total:
-            "The number of times this upstream request has timed out.",
+            "Число тайм-аутов запросов к этому upstream.",
           forward_upstream_bogus_total:
             "Число ответов этого апстрима, отброшенных из-за совпадения адреса с bogus_answer_ips.",
           forward_upstream_adopted_total:
             "Сколько раз forward выбрал ответ этого апстрима. Последующие исполнители могут изменить или заменить ответ.",
           forward_upstream_latency_count:
-            "The number of requests included in this upstream latency statistics.",
+            "Число запросов, учтённых в статистике задержки этого upstream.",
           forward_upstream_latency_sum_ms:
-            "The total latency (in milliseconds) of all requests to this upstream.",
+            "Суммарная задержка (в миллисекундах) всех запросов к этому upstream.",
         },
         derived: {
-          "percent:forward_success_total/forward_query_total": "Success rate",
-          "latency:forward": "Average latency",
+          "percent:forward_success_total/forward_query_total": "Доля успешных",
+          "latency:forward": "Средняя задержка",
         },
       },
     },
     cache: {
-      name: "Cache",
+      name: "Кэш",
       description:
-        "TTL-aware cache with negative caching, lazy cache, and persistence",
+        "Кэш с учётом TTL, отрицательным кэшированием, ленивым кэшем и сохранением на диск",
       fields: {
         size: {
-          label: "Maximum entries",
-          description: "Defines the maximum number of cache entries.",
+          label: "Максимум записей",
+          description: "Задаёт максимальное число записей в кэше.",
         },
         lazy_cache_ttl: {
-          label: "Lazy Cache TTL (seconds)",
-          description: "Enable lazy cache for positive success responses.",
+          label: "TTL ленивого кэша (с)",
+          description:
+            "Включает ленивый кэш для успешных положительных ответов.",
         },
         dump_file: {
-          label: "Persistence file",
-          description: "Specify the cache persistence file path.",
+          label: "Файл сохранения",
+          description: "Укажите путь к файлу сохранения кэша.",
           example: "./dns_cache.dump",
         },
         dump_interval: {
-          label: "Dump interval (seconds)",
-          description: "Defines how often the cache is flushed to disk.",
+          label: "Интервал сохранения (с)",
+          description: "Задаёт, как часто кэш сбрасывается на диск.",
         },
         short_circuit: {
-          label: "Stop subsequent execution after hit",
+          label: "Останавливать дальнейшее выполнение при попадании",
           description:
-            "Controls whether to end subsequent execution immediately after a cache hit.",
+            "Определяет, прекращать ли сразу дальнейшее выполнение после попадания в кэш.",
         },
         cache_negative: {
-          label: "Cache negative responses",
-          description: "Controls whether NXDOMAIN and NODATA are cached.",
+          label: "Кэшировать отрицательные ответы",
+          description: "Определяет, кэшируются ли NXDOMAIN и NODATA.",
         },
         max_negative_ttl: {
-          label: "Negative cache TTL cap",
-          description: "Defines the negative cache TTL limit.",
+          label: "Верхний предел TTL отрицательного кэша",
+          description: "Задаёт предел TTL для отрицательного кэша.",
         },
         negative_ttl_without_soa: {
-          label: "No SOA negative cache TTL",
+          label: "TTL отрицательного кэша без SOA",
           description:
-            "Defines the fallback TTL for negative responses without SOA.",
+            "Задаёт резервный TTL для отрицательных ответов без SOA.",
         },
         max_positive_ttl: {
-          label: "Positive response TTL cap",
-          description: "Defines the upper TTL limit for positive responses.",
+          label: "Верхний предел TTL положительных ответов",
+          description: "Задаёт верхний предел TTL для положительных ответов.",
         },
         min_positive_ttl: {
-          label: "Minimum positive cache TTL",
+          label: "Минимальный TTL положительного кэша",
           description:
-            "Defines the minimum positive response TTL required for cache admission.",
+            "Задаёт минимальный TTL положительного ответа, необходимый для попадания в кэш.",
         },
         ecs_in_key: {
-          label: "Include ECS in cache key",
+          label: "Включать ECS в ключ кэша",
           description:
-            "Controls whether the ECS scope is included in cache key calculation.",
+            "Определяет, учитывается ли область ECS при вычислении ключа кэша.",
         },
       },
       quickSetup: {
@@ -625,316 +626,318 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          cache_lookup_total: "Cache lookups",
-          cache_hit_total: "Hits",
-          cache_miss_total: "Misses",
-          cache_expired_total: "Expired",
-          cache_insert_total: "Writes",
-          cache_skip_total: "Skipped",
-          cache_lazy_refresh_total: "Lazy refresh",
-          cache_entry_count: "Entries",
+          cache_lookup_total: "Обращения к кэшу",
+          cache_hit_total: "Попадания",
+          cache_miss_total: "Промахи",
+          cache_expired_total: "Истёкшие",
+          cache_insert_total: "Записано в кэш",
+          cache_skip_total: "Пропущено",
+          cache_lazy_refresh_total: "Ленивое обновление",
+          cache_entry_count: "Записи",
         },
         help: {
           cache_lookup_total:
-            "The total number of cached queries with cacheable request keys.",
+            "Общее число обращений к кэшу для запросов с пригодными для кэширования ключами.",
           cache_hit_total:
-            "Total cache hits classified by freshness (fresh = direct hits, stale = stale available).",
-          cache_miss_total: "The total number of cache misses for queries.",
+            "Общее число попаданий в кэш с классификацией по свежести (fresh = прямые попадания, stale = доступна устаревшая запись).",
+          cache_miss_total: "Общее число промахов кэша.",
           cache_expired_total:
-            "The number of times expired entries were found and removed during a lookup.",
+            "Число случаев, когда при поиске были найдены и удалены истёкшие записи.",
           cache_insert_total:
-            "The total number of times cache entries have been inserted or updated.",
+            "Общее число вставок или обновлений записей кэша.",
           cache_skip_total:
-            "The total number of responses that were skipped from cache due to write policy (truncated responses, no TTL, low positive TTL).",
+            "Общее число ответов, не записанных в кэш из-за политики записи (усечённые ответы, отсутствие TTL, неполные ответы с псевдонимами, малый положительный TTL).",
           cache_lazy_refresh_total:
-            "Total number of Lazy Cache background refresh attempts (by result: started / success / failed).",
-          cache_entry_count: "The number of entries currently in the cache.",
+            "Общее число попыток фонового обновления ленивого кэша (по результату: started / success / failed).",
+          cache_entry_count:
+            "Число записей, находящихся в кэше в данный момент.",
         },
         derived: {
-          "percent:cache_hit_total/cache_lookup_total": "Hit rate",
+          "percent:cache_hit_total/cache_lookup_total": "Доля попаданий",
         },
       },
     },
     load_balance: {
-      name: "Load Balance",
+      name: "Балансировка нагрузки",
       description:
-        "Distribute requests across executor branches using round-robin, random, or weighted-random selection",
+        "Распределяет запросы между ветками исполнителей по кругу, случайно или с учётом весов",
       fields: {
         strategy: {
-          label: "Selection strategy",
+          label: "Стратегия выбора",
           description:
-            "Execute one branch per call. Round-robin starts at the first item and resets on reload.",
+            "За один вызов выполняется одна ветка. Круговой обход начинается с первого элемента и сбрасывается при перезагрузке.",
           options: {
-            round_robin: "Round-robin",
-            random: "Random",
-            weighted_random: "Weighted random",
+            round_robin: "Круговая",
+            random: "Случайная",
+            weighted_random: "Случайная с весами",
           },
         },
         executors: {
-          label: "Candidate executors",
+          label: "Исполнители-кандидаты",
           description:
-            "A non-empty list of distinct executors. Place middleware inside a complete target sequence.",
+            "Непустой список различных исполнителей. Промежуточные обработчики размещайте внутри полной целевой последовательности.",
         },
         "executors[]": {
-          label: "Branch",
+          label: "Ветка",
         },
         "executors[].exec": {
-          label: "Executor",
+          label: "Исполнитель",
           description:
-            "A plain executor tag without $. Quick-setup expressions are not supported.",
+            "Обычный тег исполнителя без $. Выражения быстрой настройки не поддерживаются.",
         },
         "executors[].weight": {
-          label: "Weight",
+          label: "Вес",
           description:
-            "A positive integer, default 1. Used only by weighted random.",
+            "Положительное целое число, по умолчанию 1. Используется только при случайном выборе с весами.",
         },
       },
       metrics: {
         labels: {
-          load_balance_selected_total: "Branch selections",
-          load_balance_error_total: "Branch errors",
+          load_balance_selected_total: "Выборы веток",
+          load_balance_error_total: "Ошибки веток",
         },
         help: {
           load_balance_selected_total:
-            "Selections per executor, including subsequently cancelled calls.",
+            "Число выборов по каждому исполнителю, включая впоследствии отменённые вызовы.",
           load_balance_error_total:
-            "Selected branch calls returning an execution error. Normal returns without a response are not errors.",
+            "Вызовы выбранной ветки, вернувшие ошибку выполнения. Обычный возврат без ответа ошибкой не считается.",
         },
       },
     },
     fallback: {
       name: "Fallback",
       description:
-        "Switch to backup executor when primary path fails or is too slow",
+        "Переключается на резервный исполнитель, если основной путь даёт сбой или работает слишком медленно",
       fields: {
         primary: {
-          label: "Primary executor",
-          description: "Specify the main executor.",
+          label: "Основной исполнитель",
+          description: "Укажите основной исполнитель.",
         },
         secondary: {
-          label: "Secondary executor",
-          description: "Specify the secondary executor.",
+          label: "Резервный исполнитель",
+          description: "Укажите резервный исполнитель.",
         },
         threshold: {
-          label: "Takeover threshold (ms)",
+          label: "Порог переключения (мс)",
           description:
-            "Sets the standby delay; 0 allows immediate execution and takeover.",
+            "Задаёт задержку резервного пути; 0 допускает немедленное выполнение и перехват.",
         },
         always_standby: {
-          label: "Alternate path on standby in parallel",
+          label: "Держать резервный путь наготове параллельно",
           description:
-            "Controls whether the backup path is on standby at the same time as the primary path.",
+            "Определяет, находится ли резервный путь в режиме ожидания одновременно с основным.",
         },
         short_circuit: {
-          label: "Stop subsequent execution after success",
+          label: "Останавливать дальнейшее выполнение при успехе",
           description:
-            "Controls whether to stop subsequent executor chains immediately after the primary/standby path selects the final response.",
+            "Определяет, останавливать ли сразу последующие цепочки исполнителей после того, как основной или резервный путь выбрал итоговый ответ.",
         },
       },
       metrics: {
         labels: {
-          fallback_primary_total: "main chain",
-          fallback_primary_error_total: "Main chain failed",
-          fallback_secondary_total: "Downgrade",
+          fallback_primary_total: "Основная цепочка",
+          fallback_primary_error_total: "Сбои основной цепочки",
+          fallback_secondary_total: "Переходы на резерв",
         },
         help: {
-          fallback_primary_total:
-            "The total number of times the main executor has been called.",
+          fallback_primary_total: "Общее число вызовов основного исполнителя.",
           fallback_primary_error_total:
-            "The total number of times the main executor failed to respond.",
+            "Общее число случаев, когда основной исполнитель не дал ответа.",
           fallback_secondary_total:
-            "The total number of times the backup executor has been called.",
+            "Общее число вызовов резервного исполнителя.",
         },
         derived: {
           "percent:fallback_secondary_total/fallback_primary_total":
-            "downgrade rate",
+            "Доля переходов на резерв",
         },
       },
     },
     hosts: {
       name: "Hosts",
       description:
-        "Directly return static A/AAAA according to domain name rules",
+        "Напрямую возвращает статические A/AAAA по правилам доменных имён",
       fields: {
         format: {
-          label: "Rule format",
+          label: "Формат правил",
           description:
-            "Choose the rule format for entries and files; defaults to oxidns when omitted.",
+            "Выберите формат правил для entries и files; если опущен, используется oxidns.",
           options: {
-            oxidns: "OxiDNS (domain first)",
-            standard: "Standard hosts (IP first)",
+            oxidns: "OxiDNS (сначала домен)",
+            standard: "Стандартный hosts (сначала IP)",
           },
         },
         entries: {
-          label: "Inline hosts rules",
+          label: "Правила hosts в конфигурации",
           description:
-            "The format field selects the syntax; standard uses IP hostname [aliases…].",
+            "Синтаксис выбирается полем format; в standard используется «IP имя_узла [псевдонимы…]».",
           example:
             "router.local 192.168.1.1\nfull:gateway.local 192.168.1.2\ndomain:svc.local 10.0.0.10\nkeyword:nas 192.168.1.20\nregexp:^api[0-9]+\\.corp\\.local$ 10.10.0.5",
         },
         "entries[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "router.local 192.168.1.1",
         },
         files: {
-          label: "hosts file",
+          label: "Файл hosts",
           description:
-            "Load external hosts rule files using the selected format.",
+            "Загружает внешние файлы правил hosts в выбранном формате.",
           example: "/etc/oxidns/hosts.txt",
         },
         "files[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/hosts.txt",
         },
         short_circuit: {
-          label: "Stop subsequent execution after hit",
+          label: "Останавливать дальнейшее выполнение при попадании",
           description:
-            "Whether to stop the subsequent executor chain immediately after hitting and generating a local reply.",
+            "Определяет, останавливать ли сразу последующую цепочку исполнителей после срабатывания и формирования локального ответа.",
         },
       },
       metrics: {
         labels: {
-          hosts_hit_total: "hit",
-          hosts_miss_total: "miss",
+          hosts_hit_total: "Попадания",
+          hosts_miss_total: "Промахи",
         },
         help: {
           hosts_hit_total:
-            "The total number of times the hosts rule was hit and a local response was generated.",
+            "Общее число срабатываний правила hosts с формированием локального ответа.",
           hosts_miss_total:
-            "The total number of queries that did not hit any hosts rule.",
+            "Общее число запросов, не совпавших ни с одним правилом hosts.",
         },
         derived: {
           "percent_of_sum:hosts_hit_total/hosts_hit_total+hosts_miss_total":
-            "hit rate",
+            "Доля попаданий",
         },
       },
     },
     arbitrary: {
-      name: "Arbitrary",
-      description: "Load static DNS records and construct responses on hits",
+      name: "Произвольные записи",
+      description:
+        "Загружает статические DNS-записи и формирует ответы при совпадении",
       fields: {
         rules: {
-          label: "static record",
-          description: "Define an inline static record list.",
+          label: "Статические записи",
+          description:
+            "Задайте список статических записей прямо в конфигурации.",
           example:
             'example.com. 60 IN TXT "hello world"\nwww.example.com. 120 IN A 192.0.2.10',
         },
         "rules[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: 'example.com. 60 IN TXT "hello world"',
         },
         files: {
-          label: "log file",
-          description: "Specify a list of static record files.",
+          label: "Файл записей",
+          description: "Укажите список файлов статических записей.",
           example: "/etc/oxidns/zone.txt",
         },
         "files[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/zone.txt",
         },
         short_circuit: {
-          label: "Stop subsequent execution after hit",
+          label: "Останавливать дальнейшее выполнение при срабатывании",
           description:
-            "Whether to stop subsequent executor chains immediately after a hit and generating a local response.",
+            "Определяет, следует ли сразу останавливать последующие цепочки исполнителей после срабатывания и формирования локального ответа.",
         },
       },
     },
     response: {
-      name: "Response",
+      name: "Ответ",
       description:
-        "Build and replace a complete DNS response with explicit record sections",
+        "Формирует и подменяет полный DNS-ответ с явными секциями записей",
       fields: {
         rcode: {
-          label: "Response code",
+          label: "Код ответа",
           description:
-            "Base DNS RCODE as a decimal number or case-insensitive mnemonic.",
+            "Базовый DNS RCODE в виде десятичного числа или мнемоники без учёта регистра.",
           example: "NOERROR / NXDOMAIN / 3",
         },
         authoritative: {
-          label: "Authoritative answer (AA)",
-          description: "Set the DNS Authoritative Answer flag.",
+          label: "Авторитетный ответ (AA)",
+          description: "Устанавливает флаг DNS Authoritative Answer.",
         },
         authentic_data: {
-          label: "Authentic data (AD)",
-          description: "Set the DNS Authentic Data flag.",
+          label: "Достоверные данные (AD)",
+          description: "Устанавливает флаг DNS Authentic Data.",
         },
         answers: {
-          label: "Answer records",
+          label: "Записи ответа",
           description:
-            "One zone-style RR per item; {qname} and {qclass} refer to the first query name and class.",
+            "Одна ресурсная запись (RR) в формате файла зоны на элемент; {qname} и {qclass} относятся к имени и классу первого запроса.",
           example: "{qname} 300 {qclass} A 192.0.2.10",
         },
         "answers[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "{qname} 300 {qclass} A 192.0.2.10",
         },
         authorities: {
-          label: "Authority records",
+          label: "Авторитетные записи (Authority)",
           description:
-            "One zone-style RR per item; configure SOA here for NODATA negative caching.",
+            "Одна RR в формате файла зоны на элемент; для отрицательного кэширования NODATA настройте здесь SOA.",
           example:
             "{qname} 300 {qclass} SOA ns.example. hostmaster.example. 1 7200 1800 86400 300",
         },
         "authorities[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example:
             "{qname} 300 {qclass} SOA ns.example. hostmaster.example. 1 7200 1800 86400 300",
         },
         additionals: {
-          label: "Additional records",
-          description: "One zone-style RR per item.",
+          label: "Дополнительные записи",
+          description: "Одна RR в формате файла зоны на элемент.",
           example: "mail.example.com. 300 IN A 192.0.2.25",
         },
         "additionals[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "mail.example.com. 300 IN A 192.0.2.25",
         },
         short_circuit: {
-          label: "Stop after generating response",
+          label: "Останавливать после формирования ответа",
           description:
-            "Stops the current executor chain by default; disable to continue with later rules.",
+            "По умолчанию останавливает текущую цепочку исполнителей; отключите, чтобы продолжить выполнение последующих правил.",
         },
       },
     },
     redirect: {
-      name: "Redirect",
+      name: "Перенаправление",
       description:
-        "Rewrite the request domain name and use forward to generate the target response",
+        "Переписывает доменное имя запроса и использует forward для формирования целевого ответа",
       fields: {
         rules: {
-          label: "Redirect rules",
-          description: "Define inline redirection rules.",
+          label: "Правила перенаправления",
+          description: "Задайте правила перенаправления прямо в конфигурации.",
           example:
             "full:old.example.com new.example.net\ndomain:legacy.example.com modern.example.net\nkeyword:staging staging-gateway.example.net\nregexp:^api[0-9]+\\.legacy\\.example\\.com$ api-gateway.example.net",
         },
         "rules[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "full:old.example.com new.example.net",
         },
         files: {
-          label: "rules file",
-          description: "Specify a list of external redirection rule files.",
+          label: "Файл правил",
+          description: "Укажите список внешних файлов правил перенаправления.",
           example: "/etc/oxidns/redirect.txt",
         },
         "files[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/redirect.txt",
         },
       },
     },
     client_ip_from_ecs: {
-      name: "Client IP From ECS",
+      name: "IP клиента из ECS",
       description:
-        "Use the EDNS Client Subnet address as the request-local client IP for subsequent matchers and recorders",
+        "Использует адрес EDNS Client Subnet как локальный IP клиента запроса для последующих матчеров и регистраторов",
       fields: {
         args: {
-          label: "Trusted source IPs / CIDRs",
+          label: "Доверенные IP / CIDR источника",
           description:
-            "Use ECS only when the original client IP matches this allow-list; empty args default to 127.0.0.1 and ::1.",
+            "Использует ECS только если исходный IP клиента входит в этот список разрешённых; пустой args по умолчанию означает 127.0.0.1 и ::1.",
           example: "127.0.0.1\n10.0.0.0/24\n::1",
         },
         "args.$input": {
-          label: "IP or CIDR",
+          label: "IP или CIDR",
           example: "127.0.0.1",
         },
       },
@@ -943,32 +946,33 @@ export const ruRUPluginDefined = {
       },
     },
     ecs_handler: {
-      name: "ECS Handler",
-      description: "Controls upstream ECS sources and response ECS retention",
+      name: "Обработчик ECS",
+      description:
+        "Управляет источниками ECS для upstream и сохранением ECS в ответе",
       fields: {
         forward: {
-          label: "Keep client ECS",
+          label: "Сохранять ECS клиента",
           description:
-            "Preserve existing ECS; otherwise remove it and select preset or send for IN queries.",
+            "Сохраняет существующий ECS; иначе удаляет его и выбирает preset или send для запросов класса IN.",
         },
         send: {
-          label: "Generate ECS from client",
+          label: "Формировать ECS из адреса клиента",
           description:
-            "Generate ECS for IN queries from the client address when existing ECS is not retained and no preset is set.",
+            "Формирует ECS для запросов класса IN из адреса клиента, если существующий ECS не сохранён и preset не задан.",
         },
         preset: {
-          label: "Preset ECS address",
+          label: "Заданный адрес ECS",
           description:
-            "Use a fixed source when existing ECS is not retained; takes priority over send and does not require it.",
+            "Использует фиксированный источник, если существующий ECS не сохранён; имеет приоритет над send и не требует его.",
           example: "203.0.113.10",
         },
         mask4: {
-          label: "IPv4 prefix length",
-          description: "Specify the IPv4 ECS prefix length.",
+          label: "Длина префикса IPv4",
+          description: "Укажите длину префикса ECS для IPv4.",
         },
         mask6: {
-          label: "IPv6 prefix length",
-          description: "Specify the IPv6 ECS prefix length.",
+          label: "Длина префикса IPv6",
+          description: "Укажите длину префикса ECS для IPv6.",
         },
       },
       quickSetup: {
@@ -976,18 +980,17 @@ export const ruRUPluginDefined = {
       },
     },
     forward_edns0opt: {
-      name: "Forward EDNS0 Opt",
-      description:
-        "Forward the specified EDNS0 option from the request to the response",
+      name: "Проброс EDNS0 Opt",
+      description: "Переносит указанную EDNS0-опцию из запроса в ответ",
       fields: {
         codes: {
-          label: "Option Code",
+          label: "Код опции",
           description:
-            "Defines the set of EDNS0 option codes that are allowed to be copied from the request into the response.",
+            "Задаёт набор кодов EDNS0-опций, которые разрешено копировать из запроса в ответ.",
           example: "10\n12",
         },
         "codes[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "10",
         },
       },
@@ -997,19 +1000,19 @@ export const ruRUPluginDefined = {
     },
     ttl: {
       name: "TTL",
-      description: "Fixed, raised or limited response TTL",
+      description: "Фиксирует, увеличивает или ограничивает TTL ответа",
       fields: {
         fix: {
-          label: "Fixed TTL",
-          description: "Fix all response TTLs to the same value.",
+          label: "Фиксированный TTL",
+          description: "Устанавливает одинаковый TTL для всех записей ответа.",
         },
         min: {
-          label: "TTL lower limit",
-          description: "Define the lower TTL limit.",
+          label: "Нижний предел TTL",
+          description: "Задайте нижний предел TTL.",
         },
         max: {
-          label: "TTL cap",
-          description: "Define upper TTL limit.",
+          label: "Верхний предел TTL",
+          description: "Задайте верхний предел TTL.",
         },
       },
       quickSetup: {
@@ -1017,91 +1020,91 @@ export const ruRUPluginDefined = {
       },
     },
     ip_selector: {
-      name: "IP Selector",
+      name: "Селектор IP-адресов",
       description:
-        "Speed ​​test sorting and filtering of A/AAAA addresses in responses",
+        "Сортирует и фильтрует адреса A/AAAA в ответах по результатам замера скорости",
       fields: {
         selection_mode: {
-          label: "preferred mode",
-          description: "Define the response IP preference policy.",
+          label: "Режим отбора",
+          description: "Задайте политику предпочтения IP-адресов в ответе.",
           options: {
-            first_success: "First success",
-            best_within_budget: "Best within budget",
-            background: "Background",
+            first_success: "Первый успешный",
+            best_within_budget: "Лучший в пределах лимита времени",
+            background: "Фоновый",
           },
         },
         probe_methods: {
-          label: "Speed ​​measurement method",
+          label: "Метод замера скорости",
           description:
-            "Define the detection method used to score response IP, supporting tcp:<port>, ping, none.",
+            "Задайте метод проверки, используемый для оценки IP-адресов в ответе; поддерживаются tcp:<port>, ping, none.",
           example: "ping\nnone",
         },
         "probe_methods[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "tcp:443",
         },
         outbound: {
-          label: "Outbound Profile",
+          label: "Профиль исходящих подключений",
           description:
-            "Reference a profile from network.outbound.profiles so TCP probes can reuse the profile proxy.",
+            "Укажите профиль из network.outbound.profiles, чтобы TCP-пробы могли использовать прокси этого профиля.",
           example: "profile-1",
         },
         socks5: {
-          label: "SOCKS5 Proxy",
+          label: "SOCKS5-прокси",
           description:
-            "Specify a local SOCKS5 proxy for TCP probes, overriding the outbound profile proxy.",
+            "Укажите локальный SOCKS5-прокси для TCP-проб; он переопределяет прокси профиля исходящих подключений.",
           example: "127.0.0.1:1080",
         },
         probe_stagger: {
-          label: "Speed ​​peak deviation (ms)",
+          label: "Смещение замеров скорости (мс)",
           description:
-            "Staggered start intervals between multiple speed measurement methods.",
+            "Интервалы смещённого запуска между несколькими методами замера скорости.",
         },
         probe_timeout: {
-          label: "Single timeout (ms)",
-          description: "Single IP detection timeout.",
+          label: "Тайм-аут одной пробы (мс)",
+          description: "Тайм-аут проверки одного IP-адреса.",
         },
         max_wait: {
-          label: "Maximum wait(ms)",
-          description: "The maximum length of time to wait for this response.",
+          label: "Максимальное ожидание (мс)",
+          description: "Максимальное время ожидания этого ответа.",
         },
         top_n: {
-          label: "Number of reserved addresses",
+          label: "Число сохраняемых адресов",
           description:
-            "Keep the first N addresses after sorting; 0 means only rearrange without deletion.",
+            "Сохраняет первые N адресов после сортировки; 0 означает только сортировку без удаления.",
         },
         dnssec_policy: {
-          label: "DNSSEC policy",
-          description: "Policy for handling DNSSEC sensitive responses.",
+          label: "Политика DNSSEC",
+          description: "Политика обработки ответов, чувствительных к DNSSEC.",
           options: {
-            reorder_only: "Reorder only",
-            skip: "Skip",
+            reorder_only: "Только сортировать",
+            skip: "Пропускать",
           },
         },
         max_parallel_probes: {
-          label: "Maximum concurrent detection",
+          label: "Максимум одновременных проб",
           description:
-            "The maximum number of concurrent probes at the plug-in level.",
+            "Максимальное число одновременных проб на уровне плагина.",
         },
         cache: {
-          label: "Rating cache",
-          description: "Configure IP probe score caching.",
+          label: "Кэш оценок",
+          description: "Настройте кэширование оценок проб IP-адресов.",
         },
         "cache.enabled": {
-          label: "Enable caching",
-          description: "Whether to enable probe score caching.",
+          label: "Включить кэширование",
+          description: "Определяет, включено ли кэширование оценок проб.",
         },
         "cache.size": {
-          label: "cache capacity",
-          description: "Cache capacity target.",
+          label: "Ёмкость кэша",
+          description: "Целевая ёмкость кэша.",
         },
         "cache.ttl": {
-          label: "Success TTL (seconds)",
-          description: "Success score retention time.",
+          label: "TTL успешных результатов (с)",
+          description: "Время хранения оценок успешных проб.",
         },
         "cache.failure_ttl": {
-          label: "Failure TTL (seconds)",
-          description: "Failure score retention time.",
+          label: "TTL ошибок (с)",
+          description: "Время хранения оценок неудачных проб.",
         },
       },
       quickSetup: {
@@ -1109,103 +1112,104 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          ip_selector_probe_total: "detection",
-          ip_selector_probe_latency_count: "Latency samples",
-          ip_selector_probe_latency_sum_ms: "Total latency (ms)",
-          ip_selector_selected_total: "Preferred results",
-          ip_selector_cache_entries: "cache entry",
-          ip_selector_dropped_probe_total: "Skip detection",
+          ip_selector_probe_total: "Пробы",
+          ip_selector_probe_latency_count: "Замеры задержки",
+          ip_selector_probe_latency_sum_ms: "Суммарная задержка (мс)",
+          ip_selector_selected_total: "Отобранные результаты",
+          ip_selector_cache_entries: "Записи кэша",
+          ip_selector_dropped_probe_total: "Пропущенные пробы",
         },
         help: {
           ip_selector_probe_total:
-            "Number of IP probes counted by speed measurement method and results.",
+            "Число проб IP-адресов в разрезе метода и результатов замера скорости.",
           ip_selector_probe_latency_count:
-            "The number of delay samples for successful speed measurement.",
+            "Число учтённых замеров задержки успешных проб.",
           ip_selector_probe_latency_sum_ms:
-            "Cumulative value of successful speed measurement delay (milliseconds).",
+            "Суммарная задержка успешных замеров скорости (в миллисекундах).",
           ip_selector_selected_total:
-            "The preferred number of statistics based on probe/cache/fallback sources.",
+            "Число результатов отбора по источникам: проба, кэш или резервный вариант.",
           ip_selector_cache_entries:
-            "The current number of IP probe score cache entries.",
+            "Текущее число записей в кэше оценок проб IP-адресов.",
           ip_selector_dropped_probe_total:
-            "The number of probes that were not newly launched due to concurrency limitations or existing in-flight probes.",
+            "Число проб, не запущенных заново из-за ограничений параллелизма или уже выполняющихся проб.",
         },
       },
     },
     prefer_ipv4: {
-      name: "Prefer IPv4",
+      name: "Предпочитать IPv4",
       description:
-        "Dual-stack optimizer that favors A records and suppresses alternative AAAA requests",
+        "Оптимизатор dual-stack: отдаёт предпочтение записям A и подавляет альтернативные AAAA-запросы",
       fields: {
         probe_executor: {
-          label: "Probe executor",
+          label: "Исполнитель проб",
           description:
-            "Specifies the executor used only for the internal preferred-QTYPE probe.",
+            "Указывает исполнитель, используемый только для внутренней проверки предпочтительного QTYPE.",
           example: "probe_v4",
         },
         cache: {
-          label: "Cache preference status",
+          label: "Кэшировать статус предпочтения",
           description:
-            "Controls whether preferred type presence status is cached.",
+            "Определяет, кэшируется ли статус наличия предпочтительного типа записи.",
         },
         cache_ttl: {
-          label: "Preference state cache TTL (seconds)",
-          description: "Define preferred state cache duration.",
+          label: "TTL кэша состояния предпочтения (с)",
+          description: "Задайте срок хранения кэша состояния предпочтения.",
         },
       },
     },
     prefer_ipv6: {
-      name: "Prefer IPv6",
+      name: "Предпочитать IPv6",
       description:
-        "Dual stack optimizer, favoring AAAA records and suppressing alternative A requests",
+        "Оптимизатор dual-stack: отдаёт предпочтение записям AAAA и подавляет альтернативные A-запросы",
       fields: {
         probe_executor: {
-          label: "Probe executor",
+          label: "Исполнитель проб",
           description:
-            "Specifies the executor used only for the internal preferred-QTYPE probe.",
+            "Указывает исполнитель, используемый только для внутренней проверки предпочтительного QTYPE.",
           example: "probe_v6",
         },
         cache: {
-          label: "Cache preference status",
+          label: "Кэшировать статус предпочтения",
           description:
-            "Controls whether preferred type presence status is cached.",
+            "Определяет, кэшируется ли статус наличия предпочтительного типа записи.",
         },
         cache_ttl: {
-          label: "Preference state cache TTL (seconds)",
-          description: "Define preferred state cache duration.",
+          label: "TTL кэша состояния предпочтения (с)",
+          description: "Задайте срок хранения кэша состояния предпочтения.",
         },
       },
     },
     black_hole: {
-      name: "Black Hole",
-      description: "Generates full-qtype local interception responses by mode",
+      name: "Чёрная дыра",
+      description:
+        "Формирует локальные ответы перехвата для всех типов запросов в зависимости от режима",
       fields: {
         mode: {
-          label: "Interception mode",
+          label: "Режим перехвата",
           description:
-            "Defines the interception response type; defaults to nxdomain without ips, and custom when ips are configured.",
+            "Задаёт тип ответа перехвата; по умолчанию nxdomain без ips, а при настройке ips — custom.",
           options: {
             nxdomain: "NXDOMAIN",
             nodata: "NODATA",
-            null: "Null addresses",
-            custom: "Custom addresses",
+            null: "Нулевые адреса",
+            custom: "Пользовательские адреса",
             refused: "REFUSED",
           },
         },
         ips: {
-          label: "Custom return addresses",
+          label: "Пользовательские возвращаемые адреса",
           description:
-            "Defines local synthetic return addresses used by custom mode.",
+            "Задаёт локальные синтетические адреса, возвращаемые в режиме custom.",
           example: "0.0.0.0\n::",
         },
         "ips[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "0.0.0.0",
         },
         short_circuit: {
-          label: "Stop subsequent execution after hit",
+          label: "Останавливать дальнейшее выполнение при срабатывании",
           description:
-            "Whether to stop the subsequent executor chain immediately after generating an interception response.",
+            "Определяет, следует ли сразу останавливать последующую цепочку исполнителей после формирования ответа перехвата.",
         },
       },
       quickSetup: {
@@ -1213,66 +1217,65 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          blackhole_block_total: "intercept",
+          blackhole_block_total: "Перехваты",
         },
         help: {
           blackhole_block_total:
-            "The total number of interception responses generated by black_hole.",
+            "Общее число ответов перехвата, сформированных плагином black_hole.",
         },
       },
     },
     drop_resp: {
-      name: "Drop Response",
-      description: "Clear the response in the current context",
+      name: "Отбросить ответ",
+      description: "Очищает ответ в текущем контексте",
       fields: {},
     },
     reverse_lookup: {
-      name: "Reverse Lookup",
+      name: "Обратный поиск",
       description:
-        "Cache IP to domain relationships and optionally handle PTR queries directly",
+        "Кэширует соответствия IP → домен и может самостоятельно отвечать на PTR-запросы",
       fields: {
         size: {
-          label: "Check cache capacity",
-          description:
-            "Define the upper limit of the anti-check cache capacity.",
+          label: "Ёмкость кэша соответствий",
+          description: "Задайте верхний предел ёмкости кэша соответствий.",
         },
         handle_ptr: {
-          label: "Direct response to PTR",
+          label: "Отвечать на PTR напрямую",
           description:
-            "Controls whether to respond to PTR requests directly with the reverse lookup cache.",
+            "Определяет, отвечать ли на PTR-запросы напрямую из кэша обратного поиска.",
         },
         ttl: {
-          label: "Mapping TTL (seconds)",
-          description: "Defines the cache TTL for IP to domain name mapping.",
+          label: "TTL соответствий (с)",
+          description: "Задаёт TTL кэша соответствий «IP → доменное имя».",
         },
       },
       metrics: {
         labels: {
-          reverse_lookup_ptr_hit_total: "PTR hit",
-          reverse_lookup_ptr_miss_total: "PTR miss",
-          reverse_lookup_cache_insert_total: "cache writes",
-          reverse_lookup_cache_entries: "cache entry",
+          reverse_lookup_ptr_hit_total: "Попадания PTR",
+          reverse_lookup_ptr_miss_total: "Промахи PTR",
+          reverse_lookup_cache_insert_total: "Записано в кэш",
+          reverse_lookup_cache_entries: "Записи кэша",
         },
         help: {
           reverse_lookup_ptr_hit_total:
-            "The total number of successful responses to PTR queries from the reverse lookup cache.",
+            "Общее число успешных ответов на PTR-запросы из кэша обратного поиска.",
           reverse_lookup_ptr_miss_total:
-            "The total number of PTR query misses in the reverse cache.",
+            "Общее число промахов PTR-запросов в кэше обратного поиска.",
           reverse_lookup_cache_insert_total:
-            "The total number of times IP → domain name mapping entries are written.",
+            "Общее число записанных соответствий «IP → доменное имя».",
           reverse_lookup_cache_entries:
-            "The number of entries currently in the reverse lookup cache.",
+            "Число записей в кэше обратного поиска на данный момент.",
         },
       },
     },
     query_summary: {
-      name: "Query Summary",
+      name: "Сводка запросов",
       description:
-        "Output compact query summary after subsequent link execution",
+        "Выводит компактную сводку запроса после выполнения последующей цепочки",
       fields: {
         msg: {
-          label: "Log title",
-          description: "Defines the summary log title.",
+          label: "Заголовок журнала",
+          description: "Задаёт заголовок сводки в журнале.",
           example: "main pipeline",
         },
       },
@@ -1281,117 +1284,116 @@ export const ruRUPluginDefined = {
       },
     },
     learn_domain: {
-      name: "Learn Domain",
+      name: "Запоминание доменов",
       description:
-        "Write the requested domain name into dynamic_domain_set for dynamic rule learning",
+        "Записывает запрошенное доменное имя в dynamic_domain_set для динамического запоминания правил",
       fields: {
         provider: {
-          label: "Target Provider",
-          description: "References the target dynamic_domain_set provider.",
+          label: "Целевой провайдер",
+          description: "Указывает целевой провайдер dynamic_domain_set.",
           example: "learned_allow",
         },
         phase: {
-          label: "learning stage",
+          label: "Этап запоминания",
           description:
-            "Controls whether to learn before the downstream executor or after the response returns.",
+            "Определяет, выполнять запоминание до последующих исполнителей или после получения ответа.",
           options: {
-            before: "Before",
-            after: "After",
+            before: "До",
+            after: "После",
           },
         },
         questions: {
-          label: "Questions",
-          description: "Controls learning the first question or all questions.",
+          label: "Вопросы запроса",
+          description: "Определяет, запоминать первый вопрос или все вопросы.",
           options: {
-            first: "First",
-            all: "All",
+            first: "Первый",
+            all: "Все",
           },
         },
         qtypes: {
-          label: "Query type",
-          description: "Just learn to specify DNS query types.",
+          label: "Типы запросов",
+          description: "Запоминать только указанные типы DNS-запросов.",
           example: "HTTPS\nSVCB",
         },
         "qtypes[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "A",
         },
         success_only: {
-          label: "Only successful response",
+          label: "Только успешный ответ",
           description:
-            "Only learned when the response is NOERROR; only takes effect in the after phase.",
+            "Запоминает только при ответе NOERROR; действует только на этапе after.",
         },
         answer_required: {
-          label: "Need Answer",
+          label: "Требуется ответ",
           description:
-            "Only learned when the response contains answer; only takes effect in the after stage.",
+            "Запоминает только если ответ содержит записи ответа; действует только на этапе after.",
         },
         rule_kind: {
-          label: "Learning Strategy",
+          label: "Стратегия запоминания",
           description:
-            "Learn only the request name, the request name and its subdomains, or its registrable domain and subdomains.",
+            "Запоминать только имя запроса, имя запроса с поддоменами либо регистрируемый домен с поддоменами.",
           options: {
-            full: "Exact Name",
-            domain: "Name and Subdomains",
-            registrable_domain: "Registrable Domain and Subdomains",
+            full: "Точное имя",
+            domain: "Имя и поддомены",
+            registrable_domain: "Регистрируемый домен и поддомены",
           },
         },
         async: {
-          label: "Asynchronous writing",
+          label: "Асинхронная запись",
           description:
-            "Controls whether to continue execution only after joining the queue; after closing, it will wait for the writing to complete.",
+            "Определяет, продолжать ли выполнение сразу после добавления в очередь; при отключении ожидает завершения записи.",
         },
         error_mode: {
-          label: "Error handling",
-          description: "Controlling executive behavior after learning failure.",
+          label: "Обработка ошибок",
+          description: "Определяет поведение после сбоя запоминания.",
           options: {
-            continue: "Continue",
-            stop: "Stop",
-            fail: "Fail",
+            continue: "Продолжить",
+            stop: "Остановить",
+            fail: "Завершить с ошибкой",
           },
         },
         timeout: {
-          label: "Sync timeout",
+          label: "Тайм-аут синхронной записи",
           description:
-            "The maximum amount of time to wait for provider writes to complete when async is closed.",
+            "Максимальное время ожидания завершения записи провайдером при отключённом async.",
         },
       },
     },
     query_recorder: {
-      name: "Query Recorder",
+      name: "Регистратор запросов",
       description:
-        "Persists requests, responses, and sequence path events to SQLite",
+        "Сохраняет запросы, ответы и события пути последовательности в SQLite",
       fields: {
         path: {
-          label: "SQLite file",
-          description:
-            "Specifies the SQLite file path of the current recorder.",
+          label: "Файл SQLite",
+          description: "Указывает путь к файлу SQLite текущего регистратора.",
           example: "./data/query-recorder-main.sqlite",
         },
         queue_size: {
-          label: "Queue size",
+          label: "Размер очереди",
           description:
-            "Defines the bounded queue size between the request path and the background writer.",
+            "Задаёт ограниченный размер очереди между обработкой запросов и фоновым обработчиком записи.",
         },
         batch_size: {
-          label: "Batch size",
+          label: "Размер партии",
           description:
-            "Defines how many records are written to SQLite in each background batch.",
+            "Задаёт, сколько записей записывается в SQLite за одну фоновую партию.",
         },
         flush_interval_ms: {
-          label: "Flush interval (ms)",
+          label: "Интервал сброса (мс)",
           description:
-            "Defines the batch flush interval for the background writer.",
+            "Задаёт интервал сброса партии для фонового обработчика записи.",
         },
         memory_tail: {
-          label: "Memory tail length",
+          label: "Длина хвоста в памяти",
           description:
-            "Defines how many recent records are kept in memory for stream?tail=n replay.",
+            "Задаёт, сколько последних записей хранится в памяти для воспроизведения через stream?tail=n.",
         },
         retention_days: {
-          label: "Retention days",
+          label: "Срок хранения (дн)",
           description:
-            "Defines how many days logs are retained; expired data is periodically deleted.",
+            "Задаёт, сколько дней хранятся журналы; устаревшие данные периодически удаляются.",
         },
         retention_size: {
           label: "Лимит записей",
@@ -1400,24 +1402,25 @@ export const ruRUPluginDefined = {
           example: "1000",
         },
         cleanup_interval_hours: {
-          label: "Cleanup interval (hours)",
-          description: "Defines how often the expired-data cleanup task runs.",
+          label: "Интервал очистки (ч)",
+          description:
+            "Задаёт, как часто запускается задача очистки устаревших данных.",
         },
         reader_concurrency: {
-          label: "Reader concurrency",
+          label: "Параллелизм чтения",
           description:
-            "Limits how many SQLite readers may run concurrently for query_recorder API/statistics reads, preventing WebUI or API bursts from occupying too many blocking threads and too much memory.",
+            "Ограничивает число одновременно работающих читателей SQLite при чтении данных для API и статистики query_recorder, чтобы всплески запросов WebUI или API не занимали слишком много блокирующих потоков и памяти.",
         },
       },
     },
     metrics_collector: {
-      name: "Metrics Collector",
+      name: "Сборщик метрик",
       description:
-        "Collect lightweight request counts and latency metrics and export them to Prometheus format",
+        "Собирает лёгкие метрики числа запросов и задержки и экспортирует их в формате Prometheus",
       fields: {
         name: {
-          label: "Metric name",
-          description: "Defines the name tag of the current metric collector.",
+          label: "Имя метрики",
+          description: "Задаёт тег имени текущего сборщика метрик.",
         },
       },
       quickSetup: {
@@ -1425,38 +1428,35 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          query_total: "Total queries",
-          query_error_total: "Query errors",
-          query_inflight: "In flight",
-          query_latency_count: "Latency samples",
-          query_latency_sum_ms: "Total latency (ms)",
+          query_total: "Всего запросов",
+          query_error_total: "Ошибки запросов",
+          query_inflight: "В обработке",
+          query_latency_count: "Замеры задержки",
+          query_latency_sum_ms: "Суммарная задержка (мс)",
         },
         help: {
-          query_total:
-            "Total number of DNS queries observed by the metrics collector.",
+          query_total: "Общее число DNS-запросов, учтённых сборщиком метрик.",
           query_error_total:
-            "The total number of queries that did not produce a response (errors or no response).",
-          query_inflight:
-            "The number of DNS queries currently being processed.",
+            "Общее число запросов, не давших ответа (ошибки или отсутствие ответа).",
+          query_inflight: "Число DNS-запросов, обрабатываемых в данный момент.",
           query_latency_count:
-            "The number of completed queries included in latency statistics.",
+            "Число завершённых запросов, учтённых в статистике задержки.",
           query_latency_sum_ms:
-            "Total latency in milliseconds for all completed queries.",
+            "Суммарная задержка в миллисекундах для всех завершённых запросов.",
         },
         derived: {
-          "latency:query": "Average latency",
-          "percent:query_error_total/query_total": "Error rate",
+          "latency:query": "Средняя задержка",
+          "percent:query_error_total/query_total": "Доля ошибок",
         },
       },
     },
     debug_print: {
-      name: "Debug Print",
-      description:
-        "Print request and response objects to facilitate troubleshooting",
+      name: "Отладочная печать",
+      description: "Выводит объекты запроса и ответа для упрощения диагностики",
       fields: {
         msg: {
-          label: "Log title",
-          description: "Define the log output title.",
+          label: "Заголовок журнала",
+          description: "Задаёт заголовок вывода в журнале.",
         },
       },
       quickSetup: {
@@ -1464,13 +1464,14 @@ export const ruRUPluginDefined = {
       },
     },
     sleep: {
-      name: "Sleep",
-      description: "Add controllable asynchronous delay to the policy chain",
+      name: "Пауза",
+      description:
+        "Добавляет управляемую асинхронную задержку в цепочку политик",
       fields: {
         duration: {
-          label: "Delay(ms)",
+          label: "Задержка (мс)",
           description:
-            "Defines the additional asynchronous wait time for the current request on this executor.",
+            "Задаёт дополнительное время асинхронного ожидания текущего запроса на этом исполнителе.",
         },
       },
       quickSetup: {
@@ -1478,14 +1479,14 @@ export const ruRUPluginDefined = {
       },
     },
     http_request: {
-      name: "HTTP Request",
+      name: "HTTP-запрос",
       description:
-        "Send webhook, audit or linkage requests to external HTTP/HTTPS services",
+        "Отправляет вебхуки, аудиторские или связующие запросы во внешние HTTP/HTTPS-сервисы",
       fields: {
         method: {
-          label: "HTTP method",
+          label: "HTTP-метод",
           description:
-            "Specify the HTTP method, such as GET, POST, PUT, PATCH, DELETE.",
+            "Укажите HTTP-метод, например GET, POST, PUT, PATCH, DELETE.",
           options: {
             GET: "GET",
             POST: "POST",
@@ -1495,202 +1496,206 @@ export const ruRUPluginDefined = {
           },
         },
         url: {
-          label: "Target URL",
-          description: "Target URL.",
+          label: "Целевой URL",
+          description: "Целевой URL.",
           example: "https://hooks.example.com/dns",
         },
         phase: {
-          label: "triggering phase",
+          label: "Этап срабатывания",
           description:
-            "Controls whether requests are sent before downstream executors or after downstream execution completes.",
+            "Определяет, отправляются ли запросы до последующих исполнителей или после завершения их работы.",
           options: {
-            before: "Before",
-            after: "After",
+            before: "До",
+            after: "После",
           },
         },
         async: {
-          label: "Send asynchronously",
+          label: "Отправлять асинхронно",
           description:
-            "Controls whether to use an asynchronous background queue to send, or to wait for HTTP completion synchronously on the current request path.",
+            "Определяет, использовать ли асинхронную фоновую очередь для отправки или синхронно ожидать завершения HTTP-вызова в текущем пути обработки запроса.",
         },
         timeout: {
-          label: "Timeout",
-          description: "Limit the total timeout for a single HTTP call.",
+          label: "Тайм-аут",
+          description: "Ограничивает общий тайм-аут одного HTTP-вызова.",
         },
         error_mode: {
-          label: "Error handling",
-          description: "Controls how HTTP calls are handled when they fail.",
+          label: "Обработка ошибок",
+          description: "Определяет, как обрабатываются HTTP-вызовы при сбое.",
           options: {
-            continue: "Continue",
-            stop: "Stop",
-            fail: "Fail",
+            continue: "Продолжить",
+            stop: "Остановить",
+            fail: "Завершить с ошибкой",
           },
         },
         headers: {
-          label: "Request header",
-          description: "Append HTTP request headers.",
+          label: "Заголовки запроса",
+          description: "Добавляет заголовки HTTP-запроса.",
           keyPlaceholder: "X-Qname",
           valuePlaceholder: "${qname}",
         },
         query_params: {
-          label: "Query Parameters",
-          description: "Append extra parameters to the URL query.",
+          label: "Параметры строки запроса",
+          description:
+            "Добавляет дополнительные параметры к строке запроса URL.",
           keyPlaceholder: "qname",
           valuePlaceholder: "${qname}",
         },
         body: {
-          label: "Original Body",
-          description: "Raw string request body.",
+          label: "Необработанное тело",
+          description: "Тело запроса в виде необработанной строки.",
           example: "qname=${qname}",
         },
         json: {
-          label: "JSON Body",
-          description: "Send the request body as JSON.",
+          label: "Тело JSON",
+          description: "Отправляет тело запроса в формате JSON.",
           example: '{"qname":"${qname}","client_ip":"${client_ip}"}',
         },
         form: {
-          label: "Form Body",
-          description: "Send the form as application/x-www-form-urlencoded.",
+          label: "Тело формы",
+          description:
+            "Отправляет форму как application/x-www-form-urlencoded.",
           keyPlaceholder: "qname",
           valuePlaceholder: "${qname}",
         },
         content_type: {
           label: "Content-Type",
-          description: "Specify Content-Type for raw args.body.",
+          description: "Укажите Content-Type для необработанного args.body.",
         },
         outbound: {
-          label: "Outbound profile",
+          label: "Профиль исходящих подключений",
           description:
-            "Reference a profile from network.outbound.profiles to control resolver and proxy settings.",
+            "Укажите профиль из network.outbound.profiles, чтобы управлять резолвером и настройками прокси.",
           example: "profile-1",
         },
         socks5: {
-          label: "SOCKS5 proxy",
-          description: "Specify SOCKS5 proxy.",
+          label: "SOCKS5-прокси",
+          description: "Укажите SOCKS5-прокси.",
           example: "127.0.0.1:1080",
         },
         insecure_skip_verify: {
-          label: "Skip HTTPS certificate verification",
-          description: "Whether to skip HTTPS certificate verification.",
+          label: "Пропустить проверку HTTPS-сертификата",
+          description:
+            "Определяет, пропускается ли проверка HTTPS-сертификата.",
         },
         max_redirects: {
-          label: "Maximum number of redirects",
-          description: "Limit the maximum number of redirects to follow.",
+          label: "Максимальное число перенаправлений",
+          description:
+            "Ограничивает максимальное число отслеживаемых перенаправлений.",
         },
         queue_size: {
-          label: "Asynchronous queue size",
-          description:
-            "The capacity of the background send queue in asynchronous mode.",
+          label: "Размер асинхронной очереди",
+          description: "Ёмкость фоновой очереди отправки в асинхронном режиме.",
         },
       },
       metrics: {
         labels: {
-          http_request_dispatch_total: "Request initiated",
-          http_request_error_total: "Request failed",
-          http_request_dropped_total: "queue dropped",
+          http_request_dispatch_total: "Отправленные запросы",
+          http_request_error_total: "Сбои запросов",
+          http_request_dropped_total: "Отброшено из очереди",
         },
         help: {
           http_request_dispatch_total:
-            "http_request The total number of HTTP requests made by the executor.",
+            "Общее число HTTP-запросов, выполненных исполнителем http_request.",
           http_request_error_total:
-            "The total number of HTTP request failures (render failure, send failure, or asynchronous delivery failure).",
+            "Общее число сбоев HTTP-запросов (ошибка формирования, отправки или асинхронной доставки).",
           http_request_dropped_total:
-            "The total number of HTTP requests dropped because the asynchronous queue was full or closed.",
+            "Общее число HTTP-запросов, отброшенных из-за переполнения или закрытия асинхронной очереди.",
         },
       },
     },
     script: {
-      name: "Script",
+      name: "Скрипт",
       description:
-        "Execute external commands and inject stable fields in DnsContext",
+        "Выполняет внешние команды и добавляет стабильные поля в DnsContext",
       fields: {
         command: {
-          label: "Order",
-          description: "The path or name of the command to be executed.",
+          label: "Команда",
+          description: "Путь или имя выполняемой команды.",
           example: "bash",
         },
         args: {
-          label: "Command parameters",
-          description: "Array of parameters passed to the command.",
+          label: "Параметры команды",
+          description: "Массив параметров, передаваемых команде.",
           example: "/etc/oxidns/notify.sh\n${qname}",
         },
         "args[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/notify.sh",
         },
         env: {
-          label: "environment variables",
+          label: "Переменные окружения",
           description:
-            "Key-value pairs appended to the child process's environment variables.",
+            "Пары «ключ–значение», добавляемые к переменным окружения дочернего процесса.",
           keyPlaceholder: "FDNS_QNAME",
           valuePlaceholder: "${qname}",
         },
         cwd: {
-          label: "Working directory",
-          description: "Specify the working directory when the script is run.",
+          label: "Рабочий каталог",
+          description: "Укажите рабочий каталог, в котором запускается скрипт.",
           example: "/etc/oxidns",
         },
         timeout: {
-          label: "Timeout",
-          description: "Limit the execution time of a single script.",
+          label: "Тайм-аут",
+          description: "Ограничивает время выполнения одного скрипта.",
         },
         error_mode: {
-          label: "Error handling",
-          description: "Controls what to do if a script fails or times out.",
+          label: "Обработка ошибок",
+          description:
+            "Определяет, что делать при сбое скрипта или истечении тайм-аута.",
           options: {
-            continue: "Continue",
-            stop: "Stop",
-            fail: "Fail",
+            continue: "Продолжить",
+            stop: "Остановить",
+            fail: "Завершить с ошибкой",
           },
         },
         max_output_bytes: {
-          label: "Maximum output capture bytes",
+          label: "Максимум байт вывода",
           description:
-            "Limit the capture length of stdout / stderr, and only mark the excess part as truncation.",
+            "Ограничивает объём захвата stdout / stderr; избыточная часть только помечается как усечённая.",
         },
       },
       metrics: {
         labels: {
-          script_run_total: "Runs",
-          script_success_total: "Successful runs",
-          script_error_total: "Failed runs",
-          script_timeout_total: "Timeouts",
+          script_run_total: "Запуски",
+          script_success_total: "Успешные запуски",
+          script_error_total: "Неудачные запуски",
+          script_timeout_total: "Тайм-ауты",
         },
         help: {
           script_run_total:
-            "The total number of external commands started by the script executor.",
+            "Общее число внешних команд, запущенных исполнителем script.",
           script_success_total:
-            "The total number of times the external command exited normally (exit code 0).",
+            "Общее число штатных завершений внешней команды (код выхода 0).",
           script_error_total:
-            "The total number of external command execution failures (non-zero exit or runtime error).",
+            "Общее число сбоев выполнения внешней команды (ненулевой код выхода или ошибка времени выполнения).",
           script_timeout_total:
-            "The total number of times external commands were terminated due to timeouts.",
+            "Общее число внешних команд, завершённых из-за тайм-аута.",
         },
       },
     },
     ipset: {
       name: "IPSet",
-      description: "Write the IP in the response to Linux ipset",
+      description: "Записывает IP-адреса из ответа в Linux ipset",
       fields: {
         set_name4: {
-          label: "IPv4 ipset name",
+          label: "Имя ipset для IPv4",
           description:
-            "Specifies the ipset name to which IPv4 addresses are written.",
+            "Указывает имя ipset, в который записываются IPv4-адреса.",
         },
         set_name6: {
-          label: "IPv6 ipset name",
+          label: "Имя ipset для IPv6",
           description:
-            "Specifies the ipset name to which IPv6 addresses are written.",
+            "Указывает имя ipset, в который записываются IPv6-адреса.",
         },
         mask4: {
-          label: "IPv4 prefix length",
+          label: "Длина префикса IPv4",
           description:
-            "Specifies the prefix length used when writing IPv4 addresses to ipset.",
+            "Указывает длину префикса, используемую при записи IPv4-адресов в ipset.",
         },
         mask6: {
-          label: "IPv6 prefix length",
+          label: "Длина префикса IPv6",
           description:
-            "Specifies the prefix length used when writing IPv6 addresses to ipset.",
+            "Указывает длину префикса, используемую при записи IPv6-адресов в ipset.",
         },
       },
       quickSetup: {
@@ -1698,102 +1703,102 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          ipset_entries_total: "Enqueue entry",
-          ipset_dropped_total: "discard batch",
-          ipset_write_total: "write entry",
-          ipset_write_error_total: "Write failed",
+          ipset_entries_total: "Поставлено в очередь",
+          ipset_dropped_total: "Отброшенные партии",
+          ipset_write_total: "Записано в ipset",
+          ipset_write_error_total: "Ошибки записи",
         },
         help: {
           ipset_entries_total:
-            "The total number of IP entries queued to be written to ipset.",
+            "Общее число IP-записей, поставленных в очередь на запись в ipset.",
           ipset_dropped_total:
-            "The total number of batches discarded because the write queue was full.",
+            "Общее число партий, отброшенных из-за переполнения очереди записи.",
           ipset_write_total:
-            "The total number of IP entries successfully written to ipset via netlink.",
+            "Общее число IP-записей, успешно записанных в ipset через netlink.",
           ipset_write_error_total:
-            "The total number of ipset netlink write failures.",
+            "Общее число сбоев записи ipset через netlink.",
         },
       },
     },
     nftset: {
       name: "NFTSet",
-      description: "Write response IP to Linux nftables set",
+      description: "Записывает IP-адреса из ответа в набор nftables Linux",
       fields: {
         ipv4: {
-          label: "IPv4 target",
-          description: "Define IPv4 target nftables set.",
+          label: "Цель IPv4",
+          description: "Задайте целевой набор nftables для IPv4.",
         },
         "ipv4.table_family": {
-          label: "Table Family",
+          label: "Семейство таблицы",
           example: "ip",
         },
         "ipv4.table_name": {
-          label: "table name",
+          label: "Имя таблицы",
           example: "mangle",
         },
         "ipv4.set_name": {
-          label: "Set name",
+          label: "Имя набора",
           example: "dns_v4",
         },
         "ipv4.mask": {
-          label: "prefix length",
+          label: "Длина префикса",
           example: "24",
         },
         ipv6: {
-          label: "IPv6 target",
-          description: "Define IPv6 target nftables set.",
+          label: "Цель IPv6",
+          description: "Задайте целевой набор nftables для IPv6.",
         },
         "ipv6.table_family": {
-          label: "Table Family",
+          label: "Семейство таблицы",
           example: "ip6",
         },
         "ipv6.table_name": {
-          label: "table name",
+          label: "Имя таблицы",
           example: "mangle",
         },
         "ipv6.set_name": {
-          label: "Set name",
+          label: "Имя набора",
           example: "dns_v6",
         },
         "ipv6.mask": {
-          label: "prefix length",
+          label: "Длина префикса",
           example: "24",
         },
         table_family4: {
-          label: "IPv4 table family",
+          label: "Семейство таблицы IPv4",
           description:
-            "Define the nftables table family of IPv4 in compatible writing.",
+            "Задайте семейство таблицы nftables для IPv4 в режиме совместимости.",
         },
         table_name4: {
-          label: "IPv4 table name",
+          label: "Имя таблицы IPv4",
           description:
-            "Define the nftables table name of IPv4 in compatible writing.",
+            "Задайте имя таблицы nftables для IPv4 в режиме совместимости.",
         },
         set_name4: {
-          label: "IPv4 set name",
-          description: "Define the IPv4 set name in compatible writing.",
+          label: "Имя набора IPv4",
+          description: "Задайте имя набора IPv4 в режиме совместимости.",
         },
         mask4: {
-          label: "IPv4 prefix length",
-          description: "Define the IPv4 prefix length in compatible writing.",
+          label: "Длина префикса IPv4",
+          description: "Задайте длину префикса IPv4 в режиме совместимости.",
         },
         table_family6: {
-          label: "IPv6 table family",
+          label: "Семейство таблицы IPv6",
           description:
-            "Define the nftables table family of IPv6 in compatible writing.",
+            "Задайте семейство таблицы nftables для IPv6 в режиме совместимости.",
         },
         table_name6: {
-          label: "IPv6 table name",
+          label: "Имя таблицы IPv6",
           description:
-            "Define the nftables table name of IPv6 in compatible writing.",
+            "Задайте имя таблицы nftables для IPv6 в режиме совместимости.",
         },
         set_name6: {
-          label: "IPv6 set name",
-          description: "Define the IPv6 set name in compatible writing.",
+          label: "Имя набора IPv6",
+          description: "Задайте имя набора IPv6 в режиме совместимости.",
         },
         mask6: {
-          label: "IPv6 prefix length",
-          description: "Define the IPv6 prefix length in compatible writing.",
+          label: "Длина префикса IPv6",
+          description: "Задайте длину префикса IPv6 в режиме совместимости.",
         },
       },
       quickSetup: {
@@ -1801,412 +1806,413 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          nftset_entries_total: "enqueuing prefix",
-          nftset_dropped_total: "discard batch",
-          nftset_write_total: "write prefix",
-          nftset_write_error_total: "Write failed",
+          nftset_entries_total: "Поставлено в очередь",
+          nftset_dropped_total: "Отброшенные партии",
+          nftset_write_total: "Записано в nftset",
+          nftset_write_error_total: "Ошибки записи",
         },
         help: {
           nftset_entries_total:
-            "The total number of IP prefixes queued to be written to nftset.",
+            "Общее число IP-префиксов, поставленных в очередь на запись в nftset.",
           nftset_dropped_total:
-            "The total number of batches discarded because the write queue was full.",
+            "Общее число партий, отброшенных из-за переполнения очереди записи.",
           nftset_write_total:
-            "The total number of IP prefixes successfully written to nftables via netlink.",
+            "Общее число IP-префиксов, успешно записанных в nftables через netlink.",
           nftset_write_error_total:
-            "The total number of nftset netlink write failures.",
+            "Общее число сбоев записи nftset через netlink.",
         },
       },
     },
     ros_route: {
-      name: "RouterOS Route",
+      name: "Маршрут RouterOS",
       description:
-        "Sync response IPs as per-IP static routes in a RouterOS routing table",
+        "Синхронизирует IP-адреса ответа как статические маршруты (по одному на IP) в таблице маршрутизации RouterOS",
       fields: {
         address: {
-          label: "RouterOS API address",
+          label: "Адрес API RouterOS",
           example: "172.16.1.1:8728",
         },
-        username: { label: "Username" },
-        password: { label: "Password" },
+        username: { label: "Имя пользователя" },
+        password: { label: "Пароль" },
         tls: {
           label: "TLS",
-          description: "Enable RouterOS API-SSL, typically on port 8729.",
+          description: "Включает RouterOS API-SSL, обычно на порту 8729.",
         },
-        "tls.server_name": { label: "Server name" },
-        "tls.ca": { label: "Custom CA file" },
-        "tls.insecure": { label: "Skip certificate verification" },
-        connect_timeout: { label: "Connect timeout" },
-        send_timeout: { label: "Send timeout" },
-        receive_timeout: { label: "Receive timeout" },
-        async: { label: "Async submission" },
+        "tls.server_name": { label: "Имя сервера" },
+        "tls.ca": { label: "Файл пользовательского CA" },
+        "tls.insecure": { label: "Пропустить проверку сертификата" },
+        connect_timeout: { label: "Тайм-аут подключения" },
+        send_timeout: { label: "Тайм-аут отправки" },
+        receive_timeout: { label: "Тайм-аут приёма" },
+        async: { label: "Асинхронная отправка" },
         wait_timeout: {
-          label: "Synchronous wait timeout",
+          label: "Тайм-аут синхронного ожидания",
           description:
-            "Applies only when async is false; accepted work continues in the background after the timeout.",
+            "Применяется только когда async отключён; принятая задача продолжает выполняться в фоне после истечения тайм-аута.",
         },
         queue_capacity: {
-          label: "Queue capacity",
+          label: "Ёмкость очереди",
           description:
-            "Limits distinct route keys independently in the ingress queue and retry backlog.",
+            "Ограничивает число различных ключей маршрутов отдельно во входящей очереди и в очереди повторных попыток.",
         },
-        routing_table: { label: "Routing table", example: "via_proxy" },
-        gateway4: { label: "IPv4 gateway", example: "192.168.88.2@main" },
-        gateway6: { label: "IPv6 gateway", example: "fe80::2%ether1" },
-        distance: { label: "Route distance" },
-        scope: { label: "Route scope" },
-        target_scope: { label: "Nexthop target scope" },
-        comment_prefix: { label: "Comment prefix" },
+        routing_table: { label: "Таблица маршрутизации", example: "via_proxy" },
+        gateway4: { label: "Шлюз IPv4", example: "192.168.88.2@main" },
+        gateway6: { label: "Шлюз IPv6", example: "fe80::2%ether1" },
+        distance: { label: "Дистанция маршрута" },
+        scope: { label: "Область действия маршрута" },
+        target_scope: { label: "Область действия следующего перехода" },
+        comment_prefix: { label: "Префикс комментария" },
         persistent: {
-          label: "Persistent routes",
+          label: "Постоянные маршруты",
           description:
-            "Desired state recovered at startup and reconciled every 180 seconds; dynamic routes are excluded.",
+            "Желаемое состояние восстанавливается при запуске и сверяется каждые 180 секунд; динамические маршруты исключены.",
         },
         "persistent.ips": {
           label: "IP / CIDR",
-          description: "Declare persistent IP or CIDR routes inline.",
+          description:
+            "Задайте постоянные маршруты IP или CIDR прямо в конфигурации.",
           example: "1.1.1.1\n100.64.1.0/24",
         },
-        "persistent.ips[]": { label: "Value", example: "1.1.1.1" },
+        "persistent.ips[]": { label: "Значение", example: "1.1.1.1" },
         "persistent.files": {
-          label: "Files",
-          description: "Load persistent IP or CIDR routes from external files.",
+          label: "Файлы",
+          description:
+            "Загружает постоянные маршруты IP или CIDR из внешних файлов.",
           example: "/etc/oxidns/persistent_routes.txt",
         },
         "persistent.files[]": {
-          label: "Value",
+          label: "Значение",
           example: "/etc/oxidns/persistent_routes.txt",
         },
-        min_ttl: { label: "Minimum dynamic-route TTL" },
-        max_ttl: { label: "Maximum dynamic-route TTL" },
+        min_ttl: { label: "Минимальный TTL динамического маршрута" },
+        max_ttl: { label: "Максимальный TTL динамического маршрута" },
         fixed_ttl: {
-          label: "Fixed dynamic-route TTL",
+          label: "Фиксированный TTL динамического маршрута",
           description:
-            "Set to 0 to disable time-based expiry; only later DNS observations refresh dynamic routes.",
+            "Установите 0, чтобы отключить истечение по времени; динамические маршруты обновляются только новыми наблюдениями DNS.",
         },
         conntrack_guard: {
-          label: "Connection tracking guard",
+          label: "Защита по conntrack",
           description:
-            "Check exact target IPs before deleting expired dynamic host routes and defer when a connection exists.",
+            "Перед удалением истёкших динамических маршрутов до узлов проверяются точные целевые IP; при наличии соединения удаление откладывается.",
         },
         cleanup_on_shutdown: {
-          label: "Clean up on shutdown",
+          label: "Очищать при завершении работы",
           description:
-            "Also applies during application-level reload, which uses shutdown/restart semantics without transferring pending observations from the old instance.",
+            "Применяется также при перезагрузке на уровне приложения, которая использует семантику shutdown/restart и не передаёт ожидающие наблюдения от старого экземпляра новому.",
         },
       },
       metrics: {
         labels: {
-          ros_route_observe_total: "Address observations",
-          ros_route_dropped_total: "Async drops",
-          ros_route_sync_error_total: "Sync failures",
-          ros_route_sync_timeout_total: "Sync timeouts",
-          ros_route_write_success_total: "Successful writes",
-          ros_route_write_error_total: "Failed writes",
+          ros_route_observe_total: "Наблюдения адресов",
+          ros_route_dropped_total: "Отброшено асинхронно",
+          ros_route_sync_error_total: "Сбои в синхронном режиме",
+          ros_route_sync_timeout_total: "Тайм-ауты в синхронном режиме",
+          ros_route_write_success_total: "Успешные записи",
+          ros_route_write_error_total: "Неудачные записи",
           ros_route_last_write_success_timestamp_seconds:
-            "Last successful write",
-          ros_route_delete_deferred_total: "Deferred deletions",
-          ros_route_connection_check_error_total: "Connection check failures",
-          ros_route_pending_observations: "Pending observations",
-          ros_route_managed_entries: "Managed routes",
-          ros_route_coalesced_total: "Coalesced observations",
-          ros_route_reconnect_total: "Reconnects",
-          ros_route_connect_attempt_total: "Connection attempts",
-          ros_route_backoff_total: "Backoffs",
-          ros_route_reconcile_error_total: "Reconciliation failures",
+            "Последняя успешная запись",
+          ros_route_delete_deferred_total: "Отложенные удаления",
+          ros_route_connection_check_error_total: "Ошибки проверки соединений",
+          ros_route_pending_observations: "Ожидающие наблюдения",
+          ros_route_managed_entries: "Управляемые маршруты",
+          ros_route_coalesced_total: "Объединённые наблюдения",
+          ros_route_reconnect_total: "Переподключения",
+          ros_route_connect_attempt_total: "Попытки подключения",
+          ros_route_backoff_total: "Отсрочки повтора",
+          ros_route_reconcile_error_total: "Ошибки сверки",
           ros_route_last_reconcile_success_timestamp_seconds:
-            "Last successful reconciliation",
-          ros_route_degraded: "Degraded connection",
-          ros_route_cleanup_error_total: "Cleanup failures",
+            "Последняя успешная сверка",
+          ros_route_degraded: "Деградация соединения",
+          ros_route_cleanup_error_total: "Ошибки очистки",
         },
         help: {
           ros_route_observe_total:
-            "The total number of address observations submitted to the RouterOS route manager.",
+            "Общее число наблюдений адресов, переданных менеджеру маршрутов RouterOS.",
           ros_route_dropped_total:
-            "The total number of observations dropped because the asynchronous queue was unavailable.",
+            "Общее число наблюдений, отброшенных из-за недоступности асинхронной очереди.",
           ros_route_sync_error_total:
-            "The total number of synchronous observations that failed in the RouterOS route manager.",
+            "Общее число синхронных наблюдений, завершившихся с ошибкой в менеджере маршрутов RouterOS.",
           ros_route_sync_timeout_total:
-            "The total number of synchronous observations that timed out waiting for manager completion.",
+            "Общее число синхронных наблюдений, для которых истёк тайм-аут ожидания завершения работы менеджера.",
           ros_route_write_success_total:
-            "The total number of successful RouterOS route upserts.",
+            "Общее число успешных операций вставки/обновления маршрутов RouterOS.",
           ros_route_write_error_total:
-            "The total number of failed RouterOS route upserts.",
+            "Общее число неудачных операций вставки/обновления маршрутов RouterOS.",
           ros_route_last_write_success_timestamp_seconds:
-            "The Unix timestamp of the most recent successful RouterOS route upsert.",
+            "Unix-время последней успешной операции вставки/обновления маршрута RouterOS.",
           ros_route_delete_deferred_total:
-            "The total number of route deletions deferred because RouterOS conntrack still has a target connection.",
+            "Общее число отложенных удалений маршрутов, поскольку в conntrack RouterOS ещё есть целевое соединение.",
           ros_route_connection_check_error_total:
-            "The total number of RouterOS conntrack queries that failed during route deletion.",
+            "Общее число сбоев запросов к conntrack RouterOS при удалении маршрутов.",
           ros_route_pending_observations:
-            "The current number of coalesced observations waiting for the manager.",
+            "Текущее число объединённых наблюдений, ожидающих обработки менеджером.",
           ros_route_managed_entries:
-            "The number of route entries currently retained by the manager.",
+            "Число записей маршрутов, которые менеджер содержит в данный момент.",
           ros_route_coalesced_total:
-            "The total number of route observations merged into an existing mailbox route key.",
+            "Общее число наблюдений маршрутов, объединённых с существующим ключом маршрута в очереди сообщений (mailbox).",
           ros_route_reconnect_total:
-            "The total number of successful RouterOS transport reconnections.",
+            "Общее число успешных переподключений транспорта RouterOS.",
           ros_route_connect_attempt_total:
-            "The total number of RouterOS transport connection attempts.",
+            "Общее число попыток подключения транспорта RouterOS.",
           ros_route_backoff_total:
-            "The total number of RouterOS transport backoff schedules.",
+            "Общее число запусков отсрочки повтора транспорта RouterOS.",
           ros_route_reconcile_error_total:
-            "The total number of failed persistent-route reconciliation attempts.",
+            "Общее число неудачных попыток сверки постоянных маршрутов.",
           ros_route_last_reconcile_success_timestamp_seconds:
-            "The Unix timestamp of the most recent successful persistent-route reconciliation.",
+            "Unix-время последней успешной сверки постоянных маршрутов.",
           ros_route_degraded:
-            "Whether the RouterOS transport is currently degraded.",
+            "Показывает, находится ли транспорт RouterOS в состоянии деградации.",
           ros_route_cleanup_error_total:
-            "The total number of route entries that failed shutdown cleanup.",
+            "Общее число записей маршрутов, для которых не удалось выполнить очистку при завершении работы.",
         },
       },
     },
     ros_address_list: {
-      name: "RouterOS Address List",
+      name: "Список адресов RouterOS",
       description:
-        "Sync response IPs into an address-list consumed by firewall, mangle, or routing rules",
+        "Синхронизирует IP-адреса ответа в списке адресов, используемом правилами firewall, mangle или маршрутизации",
       fields: {
         address: {
-          label: "RouterOS API address",
+          label: "Адрес API RouterOS",
           description:
-            "Specify the RouterOS API service address, usually written as host:port.",
+            "Укажите адрес службы API RouterOS, обычно в виде host:port.",
           example: "172.16.1.1:8728",
         },
         username: {
-          label: "username",
-          description: "Specify the RouterOS API login username.",
+          label: "Имя пользователя",
+          description: "Укажите имя пользователя для входа в API RouterOS.",
         },
         password: {
-          label: "password",
-          description: "Specify the RouterOS API login password.",
+          label: "Пароль",
+          description: "Укажите пароль для входа в API RouterOS.",
         },
         tls: {
           label: "TLS",
-          description: "Enable RouterOS API-SSL, typically on port 8729.",
+          description: "Включает RouterOS API-SSL, обычно на порту 8729.",
         },
-        "tls.server_name": { label: "Server name" },
-        "tls.ca": { label: "Custom CA file" },
-        "tls.insecure": { label: "Skip certificate verification" },
+        "tls.server_name": { label: "Имя сервера" },
+        "tls.ca": { label: "Файл пользовательского CA" },
+        "tls.insecure": { label: "Пропустить проверку сертификата" },
         connect_timeout: {
-          label: "Connection timeout",
+          label: "Тайм-аут подключения",
           description:
-            "Maximum wait time for establishing a RouterOS API connection, in seconds.",
+            "Максимальное время ожидания установления соединения с API RouterOS в секундах.",
         },
         send_timeout: {
-          label: "Send timeout",
+          label: "Тайм-аут отправки",
           description:
-            "Maximum wait time for sending one RouterOS API command, in seconds.",
+            "Максимальное время ожидания отправки одной команды API RouterOS в секундах.",
         },
         receive_timeout: {
-          label: "Receive timeout",
+          label: "Тайм-аут приёма",
           description:
-            "Maximum wait time for the next RouterOS API response chunk, in seconds.",
+            "Максимальное время ожидания следующей части ответа API RouterOS в секундах.",
         },
         async: {
-          label: "Asynchronous submission",
-          description:
-            "Controls whether address writing behavior is asynchronous.",
+          label: "Асинхронная отправка",
+          description: "Определяет, выполняется ли запись адресов асинхронно.",
         },
         wait_timeout: {
-          label: "Synchronous wait timeout",
+          label: "Тайм-аут синхронного ожидания",
           description:
-            "Applies only when async is false; accepted work continues in the background after the timeout.",
+            "Применяется только когда async отключён; принятая задача продолжает выполняться в фоне после истечения тайм-аута.",
         },
         queue_capacity: {
-          label: "Queue capacity",
+          label: "Ёмкость очереди",
           description:
-            "Limits distinct IPs independently in the ingress queue and retry backlog.",
+            "Ограничивает число различных IP-адресов отдельно во входящей очереди и в очереди повторных попыток.",
         },
         address_list4: {
-          label: "IPv4 Address List",
+          label: "Список адресов IPv4",
           description:
-            "Specifies the address-list name to which IPv4 addresses are written.",
+            "Указывает имя списка адресов, в который записываются IPv4-адреса.",
         },
         address_list6: {
-          label: "IPv6 Address List",
+          label: "Список адресов IPv6",
           description:
-            "Specifies the address-list name to which IPv6 addresses are written.",
+            "Указывает имя списка адресов, в который записываются IPv6-адреса.",
         },
         comment_prefix: {
-          label: "annotation prefix",
+          label: "Префикс комментария",
           description:
-            "Specifies the annotation prefix used by the plug-in when writing RouterOS entries.",
+            "Указывает префикс комментария, который плагин использует при добавлении записей в RouterOS.",
         },
         persistent: {
-          label: "Resident address",
+          label: "Постоянные адреса",
           description:
-            "Desired state recovered at startup and reconciled every 180 seconds; dynamic entries are excluded.",
+            "Желаемое состояние восстанавливается при запуске и сверяется каждые 180 секунд; динамические записи исключены.",
         },
         "persistent.ips": {
           label: "IP / CIDR",
-          description: "Declare the resident IP or CIDR segment inline.",
+          description:
+            "Задайте постоянные IP или сегменты CIDR прямо в конфигурации.",
           example: "1.1.1.1\n100.64.1.0/24",
         },
         "persistent.ips[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "1.1.1.1",
         },
         "persistent.files": {
-          label: "document",
-          description:
-            "Loads a collection of resident addresses from an external file.",
+          label: "Файлы",
+          description: "Загружает набор постоянных адресов из внешнего файла.",
           example: "/etc/oxidns/persistent_ips.txt",
         },
         "persistent.files[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/persistent_ips.txt",
         },
         min_ttl: {
-          label: "Dynamic item minimum TTL",
+          label: "Минимальный TTL динамической записи",
           description:
-            "Defines the minimum TTL allowed for dynamic address entries.",
+            "Задаёт минимальный TTL для динамических записей адресов.",
         },
         max_ttl: {
-          label: "Dynamic item maximum TTL",
+          label: "Максимальный TTL динамической записи",
           description:
-            "Defines the maximum TTL allowed for dynamic address entries.",
+            "Задаёт максимальный TTL для динамических записей адресов.",
         },
         fixed_ttl: {
-          label: "Dynamic items fixed TTL",
+          label: "Фиксированный TTL динамических записей",
           description:
-            "Specify a fixed TTL for dynamic entries; only later DNS observations trigger refresh.",
+            "Задаёт фиксированный TTL для динамических записей; обновление запускают только новые наблюдения DNS.",
         },
         cleanup_on_shutdown: {
-          label: "Clean up on shutdown",
+          label: "Очищать при завершении работы",
           description:
-            "Controls cleanup during normal shutdown and application-level reload. Reload uses shutdown/restart semantics and does not transfer pending observations from the old instance.",
+            "Определяет очистку при штатном завершении работы и перезагрузке на уровне приложения. Перезагрузка использует семантику shutdown/restart и не передаёт ожидающие наблюдения от старого экземпляра новому.",
         },
       },
       metrics: {
         labels: {
-          ros_address_list_observe_total: "Address observations",
-          ros_address_list_dropped_total: "Asynchronous discard",
-          ros_address_list_sync_error_total: "Sync failed",
-          ros_address_list_sync_timeout_total: "Sync timeout",
-          ros_address_list_write_success_total: "Successful writes",
-          ros_address_list_write_error_total: "Failed writes",
+          ros_address_list_observe_total: "Наблюдения адресов",
+          ros_address_list_dropped_total: "Отброшено асинхронно",
+          ros_address_list_sync_error_total: "Сбои в синхронном режиме",
+          ros_address_list_sync_timeout_total: "Тайм-ауты в синхронном режиме",
+          ros_address_list_write_success_total: "Успешные записи",
+          ros_address_list_write_error_total: "Неудачные записи",
           ros_address_list_last_write_success_timestamp_seconds:
-            "Last successful write",
-          ros_address_list_pending_observations: "Pending observations",
-          ros_address_list_managed_entries: "Managed entries",
-          ros_address_list_coalesced_total: "Coalesced observations",
-          ros_address_list_reconnect_total: "Reconnects",
-          ros_address_list_connect_attempt_total: "Connection attempts",
-          ros_address_list_backoff_total: "Backoffs",
-          ros_address_list_reconcile_error_total: "Reconciliation failures",
+            "Последняя успешная запись",
+          ros_address_list_pending_observations: "Ожидающие наблюдения",
+          ros_address_list_managed_entries: "Управляемые записи",
+          ros_address_list_coalesced_total: "Объединённые наблюдения",
+          ros_address_list_reconnect_total: "Переподключения",
+          ros_address_list_connect_attempt_total: "Попытки подключения",
+          ros_address_list_backoff_total: "Отсрочки повтора",
+          ros_address_list_reconcile_error_total: "Ошибки сверки",
           ros_address_list_last_reconcile_success_timestamp_seconds:
-            "Last successful reconciliation",
-          ros_address_list_degraded: "Degraded connection",
-          ros_address_list_cleanup_error_total: "Cleanup failures",
+            "Последняя успешная сверка",
+          ros_address_list_degraded: "Деградация соединения",
+          ros_address_list_cleanup_error_total: "Ошибки очистки",
         },
         help: {
           ros_address_list_observe_total:
-            "The total number of address observations submitted to the RouterOS address-list manager.",
+            "Общее число наблюдений адресов, переданных менеджеру списков адресов RouterOS.",
           ros_address_list_dropped_total:
-            "The total number of observations dropped in asynchronous mode because the queue was full or the channel was closed.",
+            "Общее число наблюдений, отброшенных в асинхронном режиме из-за переполнения очереди или закрытия канала.",
           ros_address_list_sync_error_total:
-            "The total number of observations that failed on the RouterOS manager side in sync mode.",
+            "Общее число наблюдений, завершившихся с ошибкой на стороне менеджера RouterOS в синхронном режиме.",
           ros_address_list_sync_timeout_total:
-            "The total number of synchronous observations that timed out waiting for manager completion.",
+            "Общее число синхронных наблюдений, для которых истёк тайм-аут ожидания завершения работы менеджера.",
           ros_address_list_write_success_total:
-            "The total number of successful RouterOS address-list upserts.",
+            "Общее число успешных операций вставки/обновления списков адресов RouterOS.",
           ros_address_list_write_error_total:
-            "The total number of failed RouterOS address-list upserts.",
+            "Общее число неудачных операций вставки/обновления списков адресов RouterOS.",
           ros_address_list_last_write_success_timestamp_seconds:
-            "The Unix timestamp of the most recent successful RouterOS address-list upsert.",
+            "Unix-время последней успешной операции вставки/обновления списка адресов RouterOS.",
           ros_address_list_pending_observations:
-            "The current number of coalesced observations waiting for the manager.",
+            "Текущее число объединённых наблюдений, ожидающих обработки менеджером.",
           ros_address_list_managed_entries:
-            "The number of address-list entries currently retained by the manager.",
+            "Число записей списков адресов, которые менеджер содержит в данный момент.",
           ros_address_list_degraded:
-            "Whether the RouterOS transport is currently degraded.",
+            "Показывает, находится ли транспорт RouterOS в состоянии деградации.",
         },
       },
     },
     upgrade: {
-      name: "Upgrade",
-      description: "Perform the OxiDNS upgrade process",
+      name: "Обновление",
+      description: "Выполняет процесс обновления OxiDNS",
       fields: {
         force: {
-          label: "Forced upgrade",
+          label: "Принудительное обновление",
           description:
-            "Even if the target release is not newer than the current version, download, verify and replace will continue.",
+            "Даже если целевой релиз не новее текущей версии, загрузка, проверка и замена будут выполнены.",
         },
         cleanup: {
-          label: "Clean cache after upgrade",
+          label: "Очищать кэш после обновления",
           description:
-            "Clean cache_dir and backup_dir after successful upgrade.",
+            "Очищает cache_dir и backup_dir после успешного обновления.",
         },
         repository: {
-          label: "GitHub repository",
-          description: "GitHub repository.",
+          label: "Репозиторий GitHub",
+          description: "Репозиторий GitHub.",
         },
         asset: {
-          label: "Release Asset",
+          label: "Артефакт релиза",
           description:
-            "Release asset name; auto will select archive based on the current platform and compilation version.",
+            "Имя артефакта релиза; auto выберет архив по текущей платформе и версии сборки.",
         },
         bundle: {
-          label: "compiled version",
+          label: "Версия сборки",
           description:
-            "The compiled version used when asset is auto; auto will follow the compiled version of the current binary.",
+            "Версия сборки, используемая, когда asset — auto; auto следует версии сборки текущего бинарника.",
           options: {
-            auto: "Auto",
-            full: "Full",
-            standard: "Standard",
-            minimal: "Minimal",
+            auto: "Авто",
+            full: "Полная",
+            standard: "Стандартная",
+            minimal: "Минимальная",
           },
         },
         github_token: {
-          label: "GitHub Token",
+          label: "Токен GitHub",
           description:
-            "GitHub personal access token, used to increase API rate limits or access private repositories.",
+            "Персональный токен доступа GitHub; используется для повышения лимитов API или доступа к приватным репозиториям.",
         },
         cache_dir: {
-          label: "Download cache directory",
-          description: "Download cache directory.",
+          label: "Каталог кэша загрузок",
+          description: "Каталог кэша загрузок.",
           example: "./upgrade/cache",
         },
         backup_dir: {
-          label: "Backup directory",
-          description: "Back up the directory before replacing.",
+          label: "Каталог резервных копий",
+          description: "Каталог для резервных копий перед заменой.",
           example: "./upgrade/backups",
         },
         webui_dir: {
-          label: "WebUI directory",
+          label: "Каталог WebUI",
           description:
-            "The directory where WebUI static resources are installed during upgrade.",
+            "Каталог, в который при обновлении устанавливаются статические ресурсы WebUI.",
           example: "/opt/oxidns/webui",
         },
         skip_webui: {
-          label: "Skip WebUI upgrade",
+          label: "Пропустить обновление WebUI",
           description:
-            "Skip WebUI directory upgrade when apply and only replace binary files.",
+            "Пропускать обновление каталога WebUI при применении и заменять только файлы бинарника.",
         },
         no_restart: {
-          label: "Skip automatic restart",
+          label: "Пропустить автоматический перезапуск",
           description:
-            "After enabling it, a successful upgrade will not trigger an automatic restart.",
+            "При включении успешное обновление не запускает автоматический перезапуск.",
         },
         timeout: {
-          label: "Timeout",
-          description: "Limit the total wait time for the upgrade process.",
+          label: "Тайм-аут",
+          description: "Ограничивает общее время ожидания процесса обновления.",
         },
         outbound: {
-          label: "Outbound profile",
+          label: "Профиль исходящих подключений",
           description:
-            "Reference a profile from network.outbound.profiles for upgrade downloads.",
+            "Укажите профиль из network.outbound.profiles для загрузки обновлений.",
           example: "profile-1",
         },
         socks5: {
-          label: "SOCKS5 proxy",
-          description: "SOCKS5 proxy used when updating downloads.",
+          label: "SOCKS5-прокси",
+          description: "SOCKS5-прокси, используемый при загрузке обновлений.",
           example: "127.0.0.1:1080",
         },
         insecure_skip_verify: {
-          label: "Skip HTTPS certificate verification",
+          label: "Пропустить проверку HTTPS-сертификата",
           description:
-            "Skip HTTPS certificate verification when downloading upgrades.",
+            "Пропускать проверку HTTPS-сертификата при загрузке обновлений.",
         },
       },
       quickSetup: {
@@ -2214,55 +2220,55 @@ export const ruRUPluginDefined = {
       },
     },
     download: {
-      name: "Download",
+      name: "Загрузка",
       description:
-        "Download HTTP/HTTPS files to local directory and overwrite them atomically",
+        "Загружает HTTP/HTTPS-файлы в локальный каталог и атомарно перезаписывает их",
       fields: {
         downloads: {
-          label: "Download items",
+          label: "Элементы загрузки",
           description:
-            "Download one or more HTTP/HTTPS files to a local directory and overwrite the target files after the new content is completely written.",
+            "Загружает один или несколько HTTP/HTTPS-файлов в локальный каталог и перезаписывает целевые файлы только после полной записи нового содержимого.",
           example:
             '[{"url":"https://example.com/geosite.dat","dir":"/etc/oxidns","filename":"geosite.dat"}]',
         },
         "downloads[]": {
-          label: "Download items",
+          label: "Элементы загрузки",
         },
         "downloads[].url": {
           label: "URL",
-          description: "The HTTP/HTTPS URL of the download.",
+          description: "HTTP/HTTPS-URL загрузки.",
           example: "https://example.com/geosite.dat",
         },
         "downloads[].dir": {
-          label: "Directory",
-          description: "The destination directory for downloaded items.",
+          label: "Каталог",
+          description: "Каталог назначения для загружаемых элементов.",
           example: "/etc/oxidns",
         },
         "downloads[].filename": {
-          label: "File name",
-          description: "The target file name of the downloaded item.",
+          label: "Имя файла",
+          description: "Целевое имя файла загружаемого элемента.",
           example: "geosite.dat",
         },
         timeout: {
-          label: "Timeout",
-          description: "Download timeout.",
+          label: "Тайм-аут",
+          description: "Тайм-аут загрузки.",
         },
         outbound: {
-          label: "Outbound profile",
+          label: "Профиль исходящих подключений",
           description:
-            "Reference a profile from network.outbound.profiles to control download resolver and proxy settings.",
+            "Укажите профиль из network.outbound.profiles, чтобы управлять резолвером и настройками прокси для загрузки.",
           example: "profile-1",
         },
         socks5: {
-          label: "SOCKS5 proxy",
+          label: "SOCKS5-прокси",
           description:
-            "All download connections will be initiated through this SOCKS5 proxy.",
+            "Все соединения для загрузки выполняются через этот SOCKS5-прокси.",
           example: "127.0.0.1:1080",
         },
         startup_if_missing: {
-          label: "Complete missing files at startup",
+          label: "Загружать недостающие файлы при запуске",
           description:
-            "The target file is checked at startup, and missing items are automatically downloaded before other plug-ins are initialized.",
+            "При запуске проверяется наличие целевого файла; недостающие элементы автоматически загружаются до инициализации остальных плагинов.",
         },
       },
       quickSetup: {
@@ -2270,28 +2276,28 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          download_success_total: "Download successful",
-          download_failure_total: "Download failed",
-          download_timeout_total: "Download timeout",
+          download_success_total: "Успешные загрузки",
+          download_failure_total: "Неудачные загрузки",
+          download_timeout_total: "Тайм-ауты загрузки",
         },
         help: {
           download_success_total:
-            "The total number of successfully completed file downloads.",
+            "Общее число успешно завершённых загрузок файлов.",
           download_failure_total:
-            "The total number of failed downloads (excluding timeouts).",
+            "Общее число неудачных загрузок (без учёта тайм-аутов).",
           download_timeout_total:
-            "The total number of file downloads interrupted by timeouts.",
+            "Общее число загрузок файлов, прерванных по тайм-ауту.",
         },
       },
     },
     reload_provider: {
-      name: "Reload Provider",
-      description: "Refresh one or more providers by tag",
+      name: "Перезагрузка провайдера",
+      description: "Обновляет один или несколько провайдеров по тегу",
       fields: {
         args: {
-          label: "Provider reference",
+          label: "Ссылка на провайдер",
           description:
-            "Execute targeted provider reload one by one in the order declared in args.",
+            "Выполняет точечную перезагрузку провайдеров по очереди в порядке, указанном в args.",
           example: "$geosite_cn\n$geoip_cn",
         },
         "args[]": {
@@ -2303,138 +2309,138 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          reload_provider_reload_total: "Data source reloading",
-          reload_provider_reload_error_total: "Reload failed",
+          reload_provider_reload_total: "Перезагрузки источников данных",
+          reload_provider_reload_error_total: "Ошибки перезагрузки",
         },
         help: {
           reload_provider_reload_total:
-            "The total number of provider reload attempts triggered by this executor.",
+            "Общее число попыток перезагрузки провайдеров, запущенных этим исполнителем.",
           reload_provider_reload_error_total:
-            "The total number of failed provider reloads.",
+            "Общее число неудачных перезагрузок провайдеров.",
         },
       },
     },
     reload: {
-      name: "Reload",
-      description: "Trigger an application-level full reload",
+      name: "Перезагрузка",
+      description: "Запускает полную перезагрузку на уровне приложения",
       fields: {},
       metrics: {
         labels: {
-          reload_trigger_total: "Reload trigger",
-          reload_error_total: "Reload failed",
+          reload_trigger_total: "Запуски перезагрузки",
+          reload_error_total: "Ошибки перезагрузки",
         },
         help: {
           reload_trigger_total:
-            "The total number of application-level full reloads requested by this executor.",
+            "Общее число полных перезагрузок на уровне приложения, запущенных этим исполнителем.",
           reload_error_total:
-            "The total number of reload request scheduling failures.",
+            "Общее число сбоев планирования запусков перезагрузки.",
         },
       },
     },
     cron: {
       name: "Cron",
       description:
-        "The background schedules a group of executors according to cron or fixed intervals",
+        "В фоновом режиме запускает группу исполнителей по расписанию cron или фиксированным интервалам",
       fields: {
         jobs: {
-          label: "task list",
-          description: "Define one or more background tasks.",
+          label: "Список задач",
+          description: "Задайте одну или несколько фоновых задач.",
           example:
             '[{"name":"refresh_sets","interval":"5m","executors":["$seq_refresh"]}]',
         },
         "jobs[]": {
-          label: "Task",
+          label: "Задача",
         },
         "jobs[].name": {
-          label: "Task name",
+          label: "Имя задачи",
           description:
-            "Task name, used for logging and runtime identification.",
+            "Имя задачи; используется для журналирования и идентификации во время выполнения.",
           example: "refresh_sets",
         },
         "jobs[].schedule": {
-          label: "Cron expression",
+          label: "Cron-выражение",
           description:
-            "Schedule tasks using standard 5-field cron expressions.",
+            "Планирует задачи стандартными cron-выражениями из пяти полей.",
           example: "0 */6 * * *",
         },
         "jobs[].interval": {
-          label: "fixed interval",
-          description: "Schedule tasks with simple fixed intervals.",
+          label: "Фиксированный интервал",
+          description: "Планирует задачи простыми фиксированными интервалами.",
           example: "5m",
         },
         "jobs[].executors": {
-          label: "Executor",
+          label: "Исполнители",
           description:
-            "Defines a list of executors to be executed sequentially when a task is triggered.",
+            "Задаёт список исполнителей, выполняемых последовательно при срабатывании задачи.",
           example: "$seq_refresh\ndebug_print cron refresh",
         },
         "jobs[].executors.$executor_ref": {
-          label: "Reference executor",
+          label: "Ссылка на исполнитель",
           example: "seq_refresh",
         },
         "jobs[].executors.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "debug_print cron refresh",
         },
         timezone: {
-          label: "time zone",
+          label: "Часовой пояс",
           description:
-            "Specify the time zone for all schedule tasks under the current cron plugin.",
+            "Укажите часовой пояс для всех задач расписания текущего плагина cron.",
           example: "Asia/Shanghai",
         },
       },
       metrics: {
         labels: {
-          cron_job_run_total: "task run",
-          cron_job_skipped_total: "overlap skip",
-          cron_executor_error_total: "Executor failed",
+          cron_job_run_total: "Запуски задач",
+          cron_job_skipped_total: "Пропуски из-за наложения",
+          cron_executor_error_total: "Сбои исполнителя",
         },
         help: {
-          cron_job_run_total:
-            "The total number of times the cron task has been started.",
+          cron_job_run_total: "Общее число запусков задачи cron.",
           cron_job_skipped_total:
-            "The total number of times this trigger has been skipped because the last run has not yet ended.",
+            "Общее число пропусков этого срабатывания, поскольку предыдущий запуск ещё не завершился.",
           cron_executor_error_total:
-            "The total number of executor failures during the Cron job run.",
+            "Общее число сбоев исполнителей во время выполнения задачи Cron.",
         },
       },
     },
     any_match: {
-      name: "Any Match",
-      description: "Combine multiple matchers and return true if any one hits",
+      name: "Любое совпадение",
+      description:
+        "Объединяет несколько матчеров и возвращает true, если сработал хотя бы один",
       fields: {
         args: {
-          label: "match expression",
+          label: "Выражение сопоставления",
           description:
-            "One matcher expression per line, supporting $tag, shortcut expressions and ! negation",
+            "Одно выражение матчера на строку; поддерживаются $tag, сокращённые выражения и отрицание !",
           example: "$match_tag\nqname domain:example.com\n!$blocked",
         },
         "args.$matcher_ref": {
-          label: "Quote matcher",
+          label: "Ссылка на матчер",
           example: "match_tag",
         },
         "args.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "qname domain:example.com",
         },
       },
     },
     qname: {
       name: "QName",
-      description: "Match the query domain name in the request",
+      description: "Сопоставляет доменное имя из запроса",
       fields: {
         args: {
-          label: "Domain name rules",
-          description: "Define the source of domain name matching rules.",
+          label: "Правила доменных имён",
+          description: "Задайте источник правил сопоставления доменных имён.",
           example:
             "full:login.example.com\ndomain:example.com\nkeyword:cdn\nregexp:^api[0-9]+\\.example\\.net$\n$core_domains\n&/etc/oxidns/domains.txt",
         },
         "args.$provider_ref": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "core_domains",
         },
         "args.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "regexp:^api[0-9]+\\.example\\.net$",
         },
       },
@@ -2443,18 +2449,18 @@ export const ruRUPluginDefined = {
       },
     },
     question: {
-      name: "Question",
+      name: "Вопрос (Question)",
       description:
-        "Match request question by provider's contains_question semantics",
+        "Сопоставляет секцию Question запроса по семантике contains_question провайдера",
       fields: {
         args: {
-          label: "Provider reference",
+          label: "Ссылка на провайдер",
           description:
-            "Use the $provider_tag form to reference the provider that implements contains_question.",
+            "Используйте форму $provider_tag, чтобы указать провайдер, реализующий contains_question.",
           example: "$ad_rules\n$shared_domains",
         },
         "args[]": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "ad_rules",
         },
       },
@@ -2464,16 +2470,16 @@ export const ruRUPluginDefined = {
     },
     qtype: {
       name: "QType",
-      description: "Match request qtype",
+      description: "Сопоставляет QTYPE запроса",
       fields: {
         args: {
-          label: "QType text or numeric",
+          label: "QTYPE в текстовом или числовом виде",
           description:
-            "Define a set of query types that are allowed to hit, supporting text such as A/AAAA and corresponding values.",
+            "Задайте набор типов запросов, которые могут сработать; поддерживаются текстовые обозначения, такие как A/AAAA, и соответствующие числовые значения.",
           example: "A\nAAAA\n1\n28",
         },
         "args[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "A",
         },
       },
@@ -2483,16 +2489,16 @@ export const ruRUPluginDefined = {
     },
     qclass: {
       name: "QClass",
-      description: "Match request qclass",
+      description: "Сопоставляет QCLASS запроса",
       fields: {
         args: {
-          label: "QClass text or numeric",
+          label: "QCLASS в текстовом или числовом виде",
           description:
-            "Define a set of query categories that are allowed to hit, and support text such as IN/CH and corresponding values.",
+            "Задайте набор классов запросов, которые могут сработать; поддерживаются текстовые обозначения, такие как IN/CH, и соответствующие числовые значения.",
           example: "IN\n1",
         },
         "args[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "IN",
         },
       },
@@ -2538,20 +2544,21 @@ export const ruRUPluginDefined = {
       },
     },
     client_ip: {
-      name: "Client IP",
-      description: "Match client source IP",
+      name: "IP клиента",
+      description: "Сопоставляет исходный IP-адрес клиента",
       fields: {
         args: {
           label: "IP / CIDR / ip_set",
-          description: "Define client source address matching conditions.",
+          description:
+            "Задайте условия сопоставления исходного адреса клиента.",
           example: "192.168.0.0/16\n$lan_ip_set",
         },
         "args.$provider_ref": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "lan_ip_set",
         },
         "args.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "192.168.0.0/16",
         },
       },
@@ -2560,20 +2567,20 @@ export const ruRUPluginDefined = {
       },
     },
     resp_ip: {
-      name: "Response IP",
-      description: "Matches A/AAAA IP in responses answers",
+      name: "IP из ответа",
+      description: "Сопоставляет IP-адреса A/AAAA в записях ответа",
       fields: {
         args: {
           label: "IP / CIDR / ip_set",
-          description: "Define reply address matching conditions.",
+          description: "Задайте условия сопоставления адресов в ответе.",
           example: "100.64.0.0/10\n$special_targets",
         },
         "args.$provider_ref": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "special_targets",
         },
         "args.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "100.64.0.0/10",
         },
       },
@@ -2583,19 +2590,21 @@ export const ruRUPluginDefined = {
     },
     ptr_ip: {
       name: "PTR IP",
-      description: "Match after requesting name from PTR after IP resolution",
+      description:
+        "Сопоставляет имя, полученное при обратном разрешении IP-адреса (PTR)",
       fields: {
         args: {
           label: "IP / CIDR / ip_set",
-          description: "Define PTR reverse check address matching conditions.",
+          description:
+            "Задайте условия сопоставления адресов для обратной PTR-проверки.",
           example: "192.168.0.0/16\n$lan_ip_set",
         },
         "args.$provider_ref": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "lan_ip_set",
         },
         "args.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "192.168.0.0/16",
         },
       },
@@ -2605,21 +2614,21 @@ export const ruRUPluginDefined = {
     },
     cname: {
       name: "CNAME",
-      description: "Match the CNAME target domain name in the response",
+      description: "Сопоставляет целевое доменное имя CNAME в ответе",
       fields: {
         args: {
-          label: "CNAME rules",
+          label: "Правила CNAME",
           description:
-            "Defines the response CNAME target domain name matching rule source.",
+            "Задаёт источник правил сопоставления целевых доменных имён CNAME в ответе.",
           example:
             "full:alias.example.com\ndomain:example.com\nkeyword:cdn\nregexp:^edge[0-9]+\\.example\\.net$\n$core_domains\n&/etc/oxidns/cnames.txt",
         },
         "args.$provider_ref": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "core_domains",
         },
         "args.$input": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "regexp:^edge[0-9]+\\.example\\.net$",
         },
       },
@@ -2629,16 +2638,16 @@ export const ruRUPluginDefined = {
     },
     rcode: {
       name: "RCode",
-      description: "Match current response rcode",
+      description: "Сопоставляет текущий RCODE ответа",
       fields: {
         args: {
-          label: "RCode text or value",
+          label: "RCODE в текстовом или числовом виде",
           description:
-            "Defines a set of response codes that allow hits, and supports text and corresponding values ​​such as SERVFAIL/NXDOMAIN.",
+            "Задаёт набор кодов ответа, которые могут сработать; поддерживаются текстовые обозначения, такие как SERVFAIL/NXDOMAIN, и соответствующие числовые значения.",
           example: "NOERROR\nSERVFAIL\nNXDOMAIN\n0\n2\n3",
         },
         "args[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "NOERROR",
         },
       },
@@ -2647,33 +2656,33 @@ export const ruRUPluginDefined = {
       },
     },
     has_cname: {
-      name: "Has CNAME",
+      name: "Есть CNAME",
       description:
-        "Match when the response Answer section contains a CNAME record",
+        "Срабатывает, если секция Answer ответа содержит запись CNAME",
       fields: {},
     },
     has_resp: {
-      name: "Has Response",
-      description: "Hit when there is already a response in the context",
+      name: "Есть ответ",
+      description: "Срабатывает, если в контексте уже есть ответ",
       fields: {},
     },
     has_wanted_ans: {
-      name: "Has Wanted Answer",
+      name: "Есть искомый ответ",
       description:
-        "Hit when the response answers contains the record corresponding to the request qtype",
+        "Срабатывает, если ответ содержит запись, соответствующую QTYPE запроса",
       fields: {},
     },
     mark: {
-      name: "Mark",
-      description: "Matches the mark collection in the context",
+      name: "Метка",
+      description: "Сопоставляет набор меток в контексте",
       fields: {
         args: {
-          label: "Mark",
-          description: "Defines the set of marks that are allowed to hit.",
+          label: "Метки",
+          description: "Задаёт набор меток, которые могут сработать.",
           example: "100\n200",
         },
         "args[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "100",
         },
       },
@@ -2682,17 +2691,17 @@ export const ruRUPluginDefined = {
       },
     },
     env: {
-      name: "Env",
-      description: "Match process environment variables",
+      name: "Окружение",
+      description: "Сопоставляет переменные окружения процесса",
       fields: {
         args: {
-          label: "environment variable conditions",
+          label: "Условия на переменные окружения",
           description:
-            "Define environment variable conditions that need to be met at the same time.",
+            "Задайте условия на переменные окружения, которые должны выполняться одновременно.",
           example: "PROFILE=prod\nFEATURE_X",
         },
         "args[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "PROFILE=prod",
         },
       },
@@ -2701,16 +2710,16 @@ export const ruRUPluginDefined = {
       },
     },
     random: {
-      name: "Random",
-      description: "hit according to probability",
+      name: "Случайный",
+      description: "Срабатывает с заданной вероятностью",
       fields: {
         args: {
-          label: "Probability",
-          description: "Define matcher hit probability.",
+          label: "Вероятность",
+          description: "Задаёт вероятность срабатывания матчера.",
           example: "0.1",
         },
         "args[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "0.1",
         },
       },
@@ -2719,56 +2728,58 @@ export const ruRUPluginDefined = {
       },
     },
     time: {
-      name: "Time",
-      description: "Match by timezone, time window, weekday, and day of month",
+      name: "Время",
+      description:
+        "Сопоставляет по часовому поясу, временному окну, дню недели и дню месяца",
       fields: {
         timezone: {
-          label: "Timezone",
+          label: "Часовой пояс",
           description:
-            "Leave empty to use the system timezone, or enter a valid IANA timezone to make policy evaluation explicit.",
+            "Оставьте пустым, чтобы использовать часовой пояс системы, или укажите корректный часовой пояс IANA, чтобы оценка политики была явной.",
           example: "Asia/Shanghai",
         },
         periods: {
-          label: "Time windows",
+          label: "Временные окна",
           description:
-            "Any matching window returns true; time, weekday, and day-of-month conditions in one window must all match.",
+            "Срабатывает любое совпавшее окно; условия по времени, дню недели и дню месяца в одном окне должны выполняться все вместе.",
           example:
             '[{"start":"09:00","end":"18:00","weekdays":["mon","tue","wed","thu","fri"]}]',
         },
         "periods[]": {
-          label: "Time window",
+          label: "Временное окно",
         },
         "periods[].start": {
-          label: "Start time",
-          description: "Use HH:MM and set it together with the end time.",
+          label: "Время начала",
+          description:
+            "Используйте формат HH:MM; задавайте вместе со временем окончания.",
           example: "09:00",
         },
         "periods[].end": {
-          label: "End time",
+          label: "Время окончания",
           description:
-            "Use HH:MM; an earlier value than start crosses midnight.",
+            "Используйте HH:MM; значение раньше времени начала означает переход через полночь.",
           example: "18:00",
         },
         "periods[].weekdays": {
-          label: "Weekdays",
-          description: "Leave empty to allow every weekday.",
+          label: "Дни недели",
+          description: "Оставьте пустым, чтобы допустить любой день недели.",
           example: "mon\ntue\nwed\nthu\nfri",
         },
         "periods[].weekdays[]": {
           options: {
-            mon: "Monday",
-            tue: "Tuesday",
-            wed: "Wednesday",
-            thu: "Thursday",
-            fri: "Friday",
-            sat: "Saturday",
-            sun: "Sunday",
+            mon: "Понедельник",
+            tue: "Вторник",
+            wed: "Среда",
+            thu: "Четверг",
+            fri: "Пятница",
+            sat: "Суббота",
+            sun: "Воскресенье",
           },
         },
         "periods[].monthdays": {
-          label: "Days of month",
+          label: "Дни месяца",
           description:
-            "Enter values from 1 to 31; leave empty to allow every day.",
+            "Введите значения от 1 до 31; оставьте пустым, чтобы допустить любой день.",
           example: "1\n15",
         },
         "periods[].monthdays[]": {
@@ -2780,24 +2791,25 @@ export const ruRUPluginDefined = {
       },
     },
     rate_limiter: {
-      name: "Rate Limiter",
-      description: "Token bucket current limit based on client IP",
+      name: "Ограничитель скорости",
+      description:
+        "Ограничивает частоту запросов по алгоритму token bucket на основе IP-адреса клиента",
       fields: {
         qps: {
           label: "QPS",
-          description: "Defines the token replenishment rate per second.",
+          description: "Задаёт скорость пополнения токенов в секунду.",
         },
         burst: {
-          label: "Burst capacity",
-          description: "Define the upper limit of the token bucket capacity.",
+          label: "Ёмкость всплеска",
+          description: "Задайте верхний предел ёмкости корзины токенов.",
         },
         mask4: {
-          label: "IPv4 aggregate prefix",
-          description: "Define IPv4 client aggregation granularity.",
+          label: "Префикс агрегации IPv4",
+          description: "Задайте гранулярность агрегации IPv4-клиентов.",
         },
         mask6: {
-          label: "IPv6 aggregate prefix",
-          description: "Define IPv6 client aggregation granularity.",
+          label: "Префикс агрегации IPv6",
+          description: "Задайте гранулярность агрегации IPv6-клиентов.",
         },
       },
       quickSetup: {
@@ -2805,28 +2817,28 @@ export const ruRUPluginDefined = {
       },
       metrics: {
         labels: {
-          ratelimit_allowed_total: "release",
-          ratelimit_rejected_total: "Current limit rejection",
+          ratelimit_allowed_total: "Пропущено",
+          ratelimit_rejected_total: "Отклонено ограничителем",
         },
         help: {
           ratelimit_allowed_total:
-            "The total number of matches that passed the throttling check (sufficient tokens).",
+            "Общее число совпадений, прошедших проверку ограничителя (токенов достаточно).",
           ratelimit_rejected_total:
-            "The total number of matches rejected by throttling due to token exhaustion.",
+            "Общее число совпадений, отклонённых ограничителем из-за исчерпания токенов.",
         },
         derived: {
           "percent_of_sum:ratelimit_rejected_total/ratelimit_rejected_total+ratelimit_allowed_total":
-            "rejection rate",
+            "Доля отклонений",
         },
       },
     },
     string_exp: {
-      name: "String Expression",
-      description: "Universal string expression matcher",
+      name: "Строковое выражение",
+      description: "Универсальный матчер строковых выражений",
       fields: {
         args: {
-          label: "expression",
-          description: "Universal string expression matcher expression.",
+          label: "Выражение",
+          description: "Выражение для универсального строкового матчера.",
           example: "url_path prefix /dns-",
         },
       },
@@ -2835,183 +2847,187 @@ export const ruRUPluginDefined = {
       },
     },
     _true: {
-      name: "Always True",
-      description: "Always true and can be used as a guaranteed hit condition",
+      name: "Всегда истинно",
+      description:
+        "Всегда возвращает истину; может использоваться как условие с гарантированным срабатыванием",
       fields: {},
     },
     _false: {
-      name: "Always False",
-      description: "Always false, can be used to temporarily disable a rule",
+      name: "Всегда ложно",
+      description:
+        "Всегда возвращает ложь; может использоваться для временного отключения правила",
       fields: {},
     },
     domain_set: {
-      name: "Domain Set",
+      name: "Набор доменов",
       description:
-        "A collection of high-performance domain name rules that can be referenced by qname, cname, etc.",
+        "Высокопроизводительный набор правил доменных имён, на который могут ссылаться qname, cname и другие матчеры.",
       fields: {
         exps: {
-          label: "Inline domain name rules",
-          description: "Define a list of inline domain name expressions.",
+          label: "Правила доменных имён в конфигурации",
+          description:
+            "Задайте список выражений доменных имён прямо в конфигурации.",
           example:
             "full:login.example.com\ndomain:example.com\nkeyword:cdn\nregexp:^api[0-9]+\\.example\\.net$",
         },
         "exps[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "full:login.example.com",
         },
         files: {
-          label: "Domain name rules file",
-          description: "Specify a list of external rule file paths.",
+          label: "Файл правил доменных имён",
+          description: "Укажите список путей к внешним файлам правил.",
           example: "/etc/oxidns/domains.txt",
         },
         "files[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/domains.txt",
         },
         sets: {
-          label: "Downstream Provider",
+          label: "Связанные провайдеры",
           description:
-            "Reference other providers with domain name matching capabilities.",
+            "Указывает другие провайдеры, поддерживающие сопоставление доменных имён.",
           example: "shared_domains\nshared_geosite",
         },
         "sets[]": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "shared_domains",
         },
       },
     },
     dynamic_domain_set: {
-      name: "Dynamic Domain Set",
+      name: "Динамический набор доменов",
       description:
-        "Writable local domain rule file with automatic learning and API management",
+        "Доступный для записи локальный файл правил доменов с автоматическим запоминанием и управлением через API",
       fields: {
         path: {
-          label: "Rules file",
+          label: "Файл правил",
           description:
-            "Specify the path to the local rules file managed by this dynamic provider.",
+            "Укажите путь к локальному файлу правил, управляемому этим динамическим провайдером.",
           example: "/etc/oxidns/learned-allow.txt",
         },
         bootstrap_rules: {
-          label: "Initial rules",
+          label: "Начальные правила",
           description:
-            "Initial rules are only written if the rules file does not exist.",
+            "Начальные правила записываются только если файл правил не существует.",
           example: "full:login.example.com\ndomain:example.com",
         },
         "bootstrap_rules[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "full:login.example.com",
         },
         queue_size: {
-          label: "Queue size",
-          description: "Defines the auto-learning write queue size.",
+          label: "Размер очереди",
+          description:
+            "Задаёт размер очереди записи при автоматическом запоминании.",
         },
         batch_size: {
-          label: "Batch size",
-          description:
-            "Defines the batch flush threshold for background appends.",
+          label: "Размер партии",
+          description: "Задаёт порог сброса партии для фоновых добавлений.",
         },
         flush_interval_ms: {
-          label: "Flush interval (ms)",
+          label: "Интервал сброса (мс)",
           description:
-            "Defines the scheduled flush interval for background appends.",
+            "Задаёт запланированный интервал сброса для фоновых добавлений.",
         },
       },
     },
     geosite: {
       name: "Geosite",
-      description: "Extract domain name rule set from geosite.dat",
+      description: "Извлекает набор правил доменных имён из geosite.dat",
       fields: {
         file: {
           label: "geosite.dat",
-          description: "Specify the geosite.dat file path.",
+          description: "Укажите путь к файлу geosite.dat.",
           example: "/etc/oxidns/geosite.dat",
         },
         selectors: {
-          label: "Selector",
+          label: "Селекторы",
           description:
-            "Extract some rules by code, and also support code@attribute syntax to further filter by attribute.",
+            "Извлекает правила по коду; также поддерживается синтаксис code@attribute для дополнительной фильтрации по атрибуту.",
           example: "cn\ngeolocation-!cn",
         },
         "selectors[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "cn",
         },
       },
     },
     adguard_rule: {
-      name: "AdGuard Rule",
-      description: "Provides a subset of AdGuard Home DNS rules",
+      name: "Правило AdGuard",
+      description: "Предоставляет подмножество DNS-правил AdGuard Home",
       fields: {
         rules: {
-          label: "inline rules",
-          description: "Provides a subset of AdGuard Home DNS rules.",
+          label: "Правила в конфигурации",
+          description: "Предоставляет подмножество DNS-правил AdGuard Home.",
           example: "||ads.example.com^\n@@||safe.ads.example.com^",
         },
         "rules[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "||ads.example.com^",
         },
         files: {
-          label: "rules file",
-          description: "Load from external rules file.",
+          label: "Файл правил",
+          description: "Загружает правила из внешнего файла.",
           example: "/etc/oxidns/adguard.txt",
         },
         "files[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/adguard.txt",
         },
       },
     },
     ip_set: {
-      name: "IP Set",
+      name: "Набор IP-адресов",
       description:
-        "IP / CIDR rule set, can be referenced by client_ip, resp_ip, ptr_ip",
+        "Набор правил IP / CIDR; может использоваться матчерами client_ip, resp_ip, ptr_ip",
       fields: {
         ips: {
           label: "IP / CIDR",
-          description: "Define a list of inline IP or CIDR rules.",
+          description:
+            "Задайте список правил IP или CIDR прямо в конфигурации.",
           example: "192.168.0.0/16\nfd00::/8",
         },
         "ips[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "192.168.0.0/16",
         },
         files: {
-          label: "IP rules file",
-          description: "Specify a list of external IP rule file paths.",
+          label: "Файл правил IP",
+          description: "Укажите список путей к внешним файлам правил IP.",
           example: "/etc/oxidns/ips.txt",
         },
         "files[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "/etc/oxidns/ips.txt",
         },
         sets: {
-          label: "Downstream Provider",
-          description: "Reference other ip_set instances.",
+          label: "Связанные провайдеры",
+          description: "Указывает другие экземпляры ip_set.",
           example: "shared_ip_set\nshared_geoip",
         },
         "sets[]": {
-          label: "Reference provider",
+          label: "Ссылка на провайдер",
           example: "shared_ip_set",
         },
       },
     },
     geoip: {
       name: "GeoIP",
-      description: "Extract IP/CIDR collection from geoip.dat",
+      description: "Извлекает коллекцию IP/CIDR из geoip.dat",
       fields: {
         file: {
           label: "geoip.dat",
-          description: "Specify the geoip.dat file path.",
+          description: "Укажите путь к файлу geoip.dat.",
           example: "/etc/oxidns/geoip.dat",
         },
         selectors: {
-          label: "Selector",
-          description: "Extract IP/CIDR collection by code.",
+          label: "Селекторы",
+          description: "Извлекает коллекцию IP/CIDR по коду.",
           example: "cn",
         },
         "selectors[]": {
-          label: "Enter value",
+          label: "Введите значение",
           example: "cn",
         },
       },
