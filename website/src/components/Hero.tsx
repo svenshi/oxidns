@@ -43,9 +43,10 @@ type Locale = 'zh' | 'en';
 type InstallTab = { label: string; prompt: string; code: string };
 type Feature = { icon: keyof typeof ICONS; title: string; desc: string; href: string };
 type NextStep = { num: number; label: string; href: string };
-type Community = { title: string; desc: string; cta: string; supportCta: string; qrAlt: string };
+type Community = { title: string; desc: string; invite: string; cta: string; supportCta: string; qrAlt: string };
 type HeroProps = { locale?: Locale };
 
+const DISCUSSIONS_URL = 'https://github.com/svenshi/oxidns/discussions';
 const TELEGRAM_URL = 'https://t.me/oxidns';
 const TELEGRAM_QR = '/img/telegram-qr.png';
 
@@ -109,7 +110,8 @@ const COPY = {
     ] satisfies NextStep[],
     community: {
       title: '加入社区',
-      desc: '欢迎进入 Telegram 群与作者和其他用户交流配置、反馈问题或讨论新特性。',
+      desc: '社区公开分享的配置模板都在',
+      invite: '。欢迎分享你的模板和使用经验，讨论任何与 OxiDNS 有关的话题，一起让社区成长。',
       cta: 'Telegram · @OXIDNS',
       supportCta: '支持项目开发',
       qrAlt: 'OxiDNS Telegram 群二维码',
@@ -159,7 +161,8 @@ const COPY = {
     ] satisfies NextStep[],
     community: {
       title: 'Join the community',
-      desc: 'Hop into the Telegram group to chat with the author and other users about configuration, feedback, or upcoming features.',
+      desc: 'Find all publicly shared configuration templates in ',
+      invite: '. Help the community grow by sharing your own templates and discussing anything related to OxiDNS.',
       cta: 'Telegram · @OXIDNS',
       supportCta: 'Support project development',
       qrAlt: 'OxiDNS Telegram group QR code',
@@ -308,7 +311,9 @@ export default function Hero({ locale = 'zh' }: HeroProps): JSX.Element {
       <div className="oxi-hero__community">
         <div className="oxi-hero__community-text">
           <h2 className="oxi-hero__community-title">{text.community.title}</h2>
-          <p className="oxi-hero__community-desc">{text.community.desc}</p>
+          <p className="oxi-hero__community-desc">
+            {text.community.desc}<Link to={DISCUSSIONS_URL}>GitHub Discussions</Link>{text.community.invite}
+          </p>
           <div className="oxi-hero__community-actions">
             <Link className="oxi-hero__community-cta" to={TELEGRAM_URL}>
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

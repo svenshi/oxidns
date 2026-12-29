@@ -189,6 +189,8 @@ OxiDNS 主要由 [Sven Shi](https://github.com/svenshi) 创建和维护。
 
 ## 社区交流
 
+社区公开分享的 OxiDNS 配置模板都在 [GitHub Discussions](https://github.com/svenshi/oxidns/discussions)。欢迎分享你的配置和使用经验，也欢迎讨论任何与 OxiDNS 有关的话题，一起让社区成长。
+
 欢迎加入 Telegram 群与作者和其他用户交流：[**@OXIDNS** · https://t.me/oxidns](https://t.me/oxidns)
 
 <a href="https://t.me/oxidns">

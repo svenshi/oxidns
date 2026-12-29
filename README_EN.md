@@ -179,6 +179,8 @@ Issues, real-world feedback, documentation improvements, and plugin contribution
 
 ## Community
 
+You'll find all publicly shared OxiDNS configuration templates in [GitHub Discussions](https://github.com/svenshi/oxidns/discussions). Help the community grow by sharing your own templates and experiences or starting a conversation about anything related to OxiDNS.
+
 Join the Telegram group to chat with the author and other users: [**@OXIDNS** · https://t.me/oxidns](https://t.me/oxidns)
 
 <a href="https://t.me/oxidns">

@@ -6,6 +6,8 @@ OxiDNS 欢迎真实部署反馈、文档改进、问题修复和新能力提案�
 
 ## 选择正确的渠道
 
+社区公开分享的 OxiDNS 配置模板都在 [GitHub Discussions](https://github.com/svenshi/oxidns/discussions)。欢迎贴出你的模板，介绍它适合哪些场景。你也可以分享经验、提出问题，或讨论任何与 OxiDNS 有关的话题，一起让社区成长。
+
 | 需求 | 渠道 |
 | --- | --- |
 | 使用问题、配置讨论、方案交流 | [GitHub Discussions](https://github.com/svenshi/oxidns/discussions) 或 [Telegram @OXIDNS](https://t.me/oxidns) |
