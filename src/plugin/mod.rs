@@ -105,8 +105,19 @@ impl UninitializedPlugin {
     }
 }
 
-pub fn validate_configuration(config: &Config) -> Result<()> {
-    analyze_configuration(config).map(|_| ())
+/// Run dependency analysis and every plugin's own static argument checks.
+pub fn validate_configuration(config: &Config) -> Result<DependencyGraphReport> {
+    let report = analyze_configuration(config)?;
+    let factories = inventory::iter::<FactoryRegistration>
+        .into_iter()
+        .map(|registration| (registration.plugin_type, registration.constructor))
+        .collect::<std::collections::HashMap<_, _>>();
+    for plugin in &config.plugins {
+        if let Some(constructor) = factories.get(plugin.plugin_type.as_str()) {
+            constructor().validate_config(plugin)?;
+        }
+    }
+    Ok(report)
 }
 
 pub fn analyze_configuration(config: &Config) -> Result<DependencyGraphReport> {
@@ -394,6 +405,16 @@ pub trait PluginFactory: Debug + Send + Sync + 'static {
         _param: Option<&str>,
     ) -> Vec<dependency::DependencySpec> {
         vec![]
+    }
+
+    /// Optional static argument check, run when a configuration is validated
+    /// without being started (`oxidns check`, the management API, reload).
+    ///
+    /// Reject only what `create()` would reject too, and do not touch the
+    /// file system, the network, or runtime globals such as outbound profiles.
+    /// Startup does not call this hook, because `create()` validates there.
+    fn validate_config(&self, _plugin_config: &PluginConfig) -> Result<()> {
+        Ok(())
     }
 
     /// Optional startup-only preparation hook.

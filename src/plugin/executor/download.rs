@@ -242,6 +242,11 @@ impl DownloadRuntime {
 pub struct DownloadFactory;
 
 impl PluginFactory for DownloadFactory {
+    fn validate_config(&self, plugin_config: &PluginConfig) -> Result<()> {
+        let cfg = download_config(plugin_config)?;
+        resolve_download_targets(&plugin_config.tag, cfg.downloads).map(|_| ())
+    }
+
     fn prepare_startup<'a>(
         &'a self,
         plugin_config: &'a PluginConfig,
@@ -385,11 +390,7 @@ struct DownloadRuntimeConfig {
 }
 
 fn build_download_runtime_config(plugin_config: &PluginConfig) -> Result<DownloadRuntimeConfig> {
-    let cfg = plugin_config
-        .args
-        .clone()
-        .ok_or_else(|| DnsError::plugin("download requires configuration arguments"))
-        .and_then(parse_download_config)?;
+    let cfg = download_config(plugin_config)?;
 
     let insecure_skip_verify = cfg.insecure_skip_verify.unwrap_or(false);
     let http_options = HttpClientOptions::from_outbound(
@@ -407,6 +408,14 @@ fn build_download_runtime_config(plugin_config: &PluginConfig) -> Result<Downloa
         raw_socks5: cfg.socks5,
         http_options,
     })
+}
+
+fn download_config(plugin_config: &PluginConfig) -> Result<DownloadConfig> {
+    plugin_config
+        .args
+        .clone()
+        .ok_or_else(|| DnsError::plugin("download requires configuration arguments"))
+        .and_then(parse_download_config)
 }
 
 fn parse_download_config(args: Value) -> Result<DownloadConfig> {
