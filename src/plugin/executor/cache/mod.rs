@@ -72,10 +72,17 @@ const MEDIUM_CACHE_TOUCH_SIZE: usize = 32_768;
 
 // Cleanup tuning.
 const MAX_INITIAL_CACHE_CAPACITY: usize = 16_384;
+// Inline cap enforcement runs on the path of the inserting request, so each
+// pass does bounded work. A small overshoot keeps the one-second pace; an
+// overshoot beyond the eviction headroom (a sustained unique-key flood)
+// switches to a fast pace with larger batches so the cache stays near `size`.
 const INLINE_MAINTENANCE_INTERVAL_MS: u64 = 1000;
+const INLINE_FLOOD_MAINTENANCE_INTERVAL_MS: u64 = 50;
+const INLINE_EXPIRED_SCAN_LIMIT: usize = 4096;
 const INLINE_EXPIRED_SWEEP_BATCH: usize = 512;
 const INLINE_EVICTION_SAMPLE_SIZE: usize = 512;
 const INLINE_EVICTION_MAX_BATCH: usize = 512;
+const INLINE_FLOOD_EVICTION_MAX_BATCH: usize = 4096;
 const EVICT_HIGH_WATERMARK_PERCENT: usize = 95;
 const EVICT_LOW_WATERMARK_PERCENT: usize = 85;
 const EXPIRED_SWEEP_BATCH: usize = 2048;
@@ -745,28 +752,47 @@ impl Cache {
         }
     }
 
+    /// Eviction work and pace for one inline pass at `current_size` entries.
+    fn inline_prune_plan(cache_size: usize, current_size: usize) -> InlinePrunePlan {
+        let excess = current_size.saturating_sub(cache_size);
+        let headroom = (cache_size / 100).clamp(1, 512).min(cache_size / 2);
+        let (max_batch, interval_ms) = if excess > headroom {
+            (
+                INLINE_FLOOD_EVICTION_MAX_BATCH,
+                INLINE_FLOOD_MAINTENANCE_INTERVAL_MS,
+            )
+        } else {
+            (INLINE_EVICTION_MAX_BATCH, INLINE_MAINTENANCE_INTERVAL_MS)
+        };
+        let evict_target = if excess == 0 {
+            0
+        } else {
+            excess.saturating_add(headroom).min(max_batch)
+        };
+        let sample_size = evict_target
+            .saturating_mul(2)
+            .clamp(INLINE_EVICTION_SAMPLE_SIZE, EVICTION_SAMPLE_SIZE);
+        InlinePrunePlan {
+            evict_target,
+            sample_size,
+            interval_ms,
+        }
+    }
+
     fn prune_cache_after_insert(
         cache_map: &CacheMap,
         cache_size: usize,
         now: u64,
     ) -> CachePruneStats {
         let before_len = cache_map.len();
-        let expired_removed = Self::remove_expired_with_limit(
-            cache_map,
+        let expired_removed = cache_map.remove_expired_scan(
             now,
-            INLINE_EXPIRED_SWEEP_BATCH,
+            INLINE_EXPIRED_SCAN_LIMIT,
             INLINE_EXPIRED_SWEEP_BATCH,
         );
 
-        let current_size = cache_map.len();
-        let evicted = if current_size > cache_size {
-            let evict_target = current_size
-                .saturating_sub(cache_size)
-                .min(INLINE_EVICTION_MAX_BATCH);
-            Self::evict_lru_sampled(cache_map, evict_target, INLINE_EVICTION_SAMPLE_SIZE)
-        } else {
-            0
-        };
+        let plan = Self::inline_prune_plan(cache_size, cache_map.len());
+        let evicted = Self::evict_lru_sampled(cache_map, plan.evict_target, plan.sample_size);
 
         CachePruneStats {
             before_len,
@@ -786,7 +812,8 @@ impl Cache {
             return;
         }
 
-        let new_next_due = now.saturating_add(INLINE_MAINTENANCE_INTERVAL_MS);
+        let interval_ms = Self::inline_prune_plan(self.cache_size, cache_map.len()).interval_ms;
+        let new_next_due = now.saturating_add(interval_ms);
         if self
             .next_inline_maintenance_ms
             .compare_exchange(next_due, new_next_due, Ordering::AcqRel, Ordering::Relaxed)
@@ -1759,6 +1786,14 @@ impl CacheFactory {
     }
 }
 
+/// One inline cap-enforcement pass: how much to evict and when to run next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InlinePrunePlan {
+    evict_target: usize,
+    sample_size: usize,
+    interval_ms: u64,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct CachePruneStats {
     before_len: usize,
@@ -2200,6 +2235,82 @@ mod tests {
         assert_eq!(stats.expired_removed, 0);
         assert_eq!(stats.evicted, 26);
         assert_eq!(cache_map.len(), 6);
+    }
+
+    #[test]
+    fn inline_prune_plan_keeps_slow_pace_for_small_overshoot() {
+        let plan = Cache::inline_prune_plan(100_000, 100_000);
+        assert_eq!(plan.evict_target, 0);
+        assert_eq!(plan.interval_ms, INLINE_MAINTENANCE_INTERVAL_MS);
+
+        // 100 entries over a 100k cache is within the 512-entry headroom.
+        let plan = Cache::inline_prune_plan(100_000, 100_100);
+        assert_eq!(plan.interval_ms, INLINE_MAINTENANCE_INTERVAL_MS);
+        assert_eq!(plan.evict_target, INLINE_EVICTION_MAX_BATCH);
+        assert!(plan.sample_size >= plan.evict_target);
+    }
+
+    #[test]
+    fn inline_prune_plan_speeds_up_and_scales_with_large_overshoot() {
+        let plan = Cache::inline_prune_plan(100_000, 101_000);
+        assert_eq!(plan.interval_ms, INLINE_FLOOD_MAINTENANCE_INTERVAL_MS);
+        assert_eq!(plan.evict_target, 1_000 + 512);
+        assert_eq!(plan.sample_size, 2 * (1_000 + 512));
+
+        let plan = Cache::inline_prune_plan(100_000, 200_000);
+        assert_eq!(plan.interval_ms, INLINE_FLOOD_MAINTENANCE_INTERVAL_MS);
+        assert_eq!(plan.evict_target, INLINE_FLOOD_EVICTION_MAX_BATCH);
+        assert_eq!(plan.sample_size, EVICTION_SAMPLE_SIZE);
+    }
+
+    #[test]
+    fn inline_prune_evicts_flood_overshoot_down_past_size() {
+        let cache_size = 10_000;
+        let cache_map = CacheMap::with_capacity(Cache::initial_cache_capacity(cache_size));
+        let now = 10_000u64;
+        for idx in 0..cache_size + 3_000 {
+            insert_test_cache_entry(
+                &cache_map,
+                format!("live-{idx}.example"),
+                now.saturating_add(60_000),
+                idx as u64,
+            );
+        }
+
+        let stats = Cache::prune_cache_after_insert(&cache_map, cache_size, now);
+
+        // Excess plus 1% headroom, so the next inserts do not re-trigger it.
+        assert_eq!(stats.expired_removed, 0);
+        assert_eq!(stats.evicted, 3_000 + 100);
+        assert_eq!(cache_map.len(), cache_size - 100);
+    }
+
+    #[test]
+    fn inline_prune_removes_expired_entries_before_evicting_live_ones() {
+        let cache_map = CacheMap::with_capacity(16);
+        let now = 10_000u64;
+        for idx in 0..50 {
+            insert_test_cache_entry(
+                &cache_map,
+                format!("expired-{idx}.example"),
+                now.saturating_sub(1),
+                idx as u64,
+            );
+        }
+        for idx in 0..100 {
+            insert_test_cache_entry(
+                &cache_map,
+                format!("live-{idx}.example"),
+                now.saturating_add(60_000),
+                idx as u64,
+            );
+        }
+
+        let stats = Cache::prune_cache_after_insert(&cache_map, 100, now);
+
+        assert_eq!(stats.expired_removed, 50);
+        assert_eq!(stats.evicted, 0);
+        assert_eq!(cache_map.len(), 100);
     }
 
     #[test]
