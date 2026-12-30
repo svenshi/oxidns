@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.dependencies]
-hotpath = "0.33"
+hotpath = "0.34"
 
 [package]
 name = "oxidns"

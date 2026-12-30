@@ -37,15 +37,6 @@ Go to **System Settings → Software Upgrade → Update channel**. The default i
 
 Online upgrades require the backend's `plugin-upgrade` feature, included in the official `standard` and `full` bundles. Your channel selection applies to checks and upgrades from this browser. Specify the target separately for each [CLI invocation](cli/upgrade.md).
 
-## Community WebUIs
-
-Alongside the built-in WebUI, we recommend exploring these independently maintained community interfaces based on the OxiDNS management API:
-
-- [YoPilot](https://github.com/yyhoworks/YoPilot): A Chinese-language management frontend by yyhoworks, featuring DNS topology visualization, plugin configuration, and two visual styles.
-- [OxiDNS Dashboard](https://github.com/Luke-Lab666/oxidns-dashboard): A lightweight management panel by Luke-Lab666, built as a single HTML file with multiple themes, query logs, and configuration management.
-
-Thanks to the community developers for their contributions! See each project for deployment instructions and supported OxiDNS versions.
-
 ## Build The WebUI Manually
 
 The WebUI lives in the repository's `webui/` directory. Production builds are exported to `webui/out`:
