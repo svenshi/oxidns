@@ -274,6 +274,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - `prefer_ipv6`
   - 偏好 `AAAA`。
 - 偏好类型请求正常放行，并记录“该域名存在 preferred answer”。
+- 偏好类型请求之后若收到明确不含该类型的响应（NOERROR 或 NXDOMAIN，且未截断），则清除该记录；SERVFAIL、截断或无响应时保留。
 - 非偏好类型请求：
   - 若缓存已知 preferred answer 存在，则直接返回空成功响应抑制该类型。
   - 若缓存未命中，原始查询继续执行优选器之后的外层链路。

@@ -273,7 +273,7 @@ Biases dual-stack results toward one address family.
 ### Behavior
 
 - Helps make A and AAAA selection more stable when both families exist.
-- Preferred-family queries pass through normally and warm the preference cache when they return preferred-family answers.
+- Preferred-family queries pass through normally and warm the preference cache when they return preferred-family answers. A definitive miss drops the cached answer, so the other family is no longer blocked.
 - Non-preferred-family queries are blocked immediately when the cache says the preferred family exists. On a cache miss, the original query continues through the outer downstream chain.
 - With `probe_executor`, the preferred-family probe runs only the selected executor. Without it, compatibility mode runs the outer downstream chain for the probe as well.
 - A preferred-family answer suppresses the original family. A non-truncated `NOERROR` without that answer or `NXDOMAIN` is a definitive miss and uses the original result. No response, execution error, timeout, truncation, or another failure RCODE is unknown, uses the original result, and does not write a negative cache entry.

@@ -5,7 +5,9 @@
 //!
 //! Behavior:
 //! - For preferred qtype (A for prefer_ipv4 / AAAA for prefer_ipv6): pass query
-//!   through and cache positive preferred-type answers.
+//!   through and cache positive preferred-type answers. A definitive answer
+//!   without that type drops the cached one, so the other type isn't blocked by
+//!   records that are gone.
 //! - For non-preferred qtype:
 //!   1) block immediately when cache says preferred type exists.
 //!   2) otherwise run the downstream chain for the original query and a
@@ -44,7 +46,7 @@ use crate::infra::task as task_center;
 use crate::plugin::dependency::DependencySpec;
 use crate::plugin::executor::{ExecStep, Executor, ExecutorNext};
 use crate::plugin::{Plugin, PluginFactory, UninitializedPlugin};
-use crate::proto::{Rcode, RecordType};
+use crate::proto::{Message, Rcode, RecordType};
 use crate::{continue_next, register_plugin_factory};
 
 const CLEANUP_INTERVAL_SECS: u64 = 30;
@@ -177,11 +179,14 @@ impl Executor for DualSelector {
                 mode: PostMode::Preferred,
             } => {
                 let step = continue_next!(next, context)?;
-                let has_preferred_answer = context
-                    .response()
-                    .is_some_and(|response| response.has_answer_type(self.preferred_type));
-                if has_preferred_answer {
-                    self.cache_preferred(&domain);
+                match self.preferred_outcome(context.response()) {
+                    PreferredProbeOutcome::HasPreferredAnswer => self.cache_preferred(&domain),
+                    // Only forget it: a dedicated probe may still see the type.
+                    PreferredProbeOutcome::NoPreferredAnswer if self.cache_enabled => {
+                        self.cache
+                            .remove_if(&domain, |entry| entry.value.preferred_exists);
+                    }
+                    PreferredProbeOutcome::NoPreferredAnswer | PreferredProbeOutcome::Unknown => {}
                 }
                 Ok(step)
             }
@@ -326,23 +331,30 @@ impl DualSelector {
             return PreferredProbeOutcome::Unknown;
         };
 
-        let Some(response) = preferred_ctx.response() else {
+        let outcome = self.preferred_outcome(preferred_ctx.response());
+        if self.cache_enabled {
+            match outcome {
+                PreferredProbeOutcome::HasPreferredAnswer => self.cache_probe_result(domain, true),
+                PreferredProbeOutcome::NoPreferredAnswer => self.cache_probe_result(domain, false),
+                PreferredProbeOutcome::Unknown => {}
+            }
+        }
+        outcome
+    }
+
+    /// What a response to a query of the preferred type says about that type.
+    /// Truncated and error responses say nothing.
+    fn preferred_outcome(&self, response: Option<&Message>) -> PreferredProbeOutcome {
+        let Some(response) = response else {
             return PreferredProbeOutcome::Unknown;
         };
         if response.truncated() {
             return PreferredProbeOutcome::Unknown;
         }
         if response.has_answer_type(self.preferred_type) {
-            if self.cache_enabled {
-                self.cache_probe_result(domain, true);
-            }
             return PreferredProbeOutcome::HasPreferredAnswer;
         }
-
-        if response.rcode() == Rcode::NoError || response.rcode() == Rcode::NXDomain {
-            if self.cache_enabled {
-                self.cache_probe_result(domain, false);
-            }
+        if matches!(response.rcode(), Rcode::NoError | Rcode::NXDomain) {
             return PreferredProbeOutcome::NoPreferredAnswer;
         }
         PreferredProbeOutcome::Unknown
@@ -917,6 +929,43 @@ mod tests {
             &non_preferred_context,
             RecordType::AAAA
         ));
+    }
+
+    #[tokio::test]
+    async fn preferred_absence_drops_the_cached_preferred_state() {
+        for (preferred, other) in [
+            (RecordType::AAAA, RecordType::A),
+            (RecordType::A, RecordType::AAAA),
+        ] {
+            for (response, kept) in [
+                (ProbeResponse::NoData, false),
+                (ProbeResponse::NxDomain, false),
+                (ProbeResponse::ServFail, true),
+                (ProbeResponse::Truncated, true),
+                (ProbeResponse::NoResponse, true),
+            ] {
+                AppClock::start();
+                let selector = make_selector(preferred);
+                selector.cache_preferred("example.com");
+
+                let mut context = make_context(preferred);
+                let next = make_next(Arc::new(DedicatedProbeExecutor::new(response)));
+                run_selector(&selector, &mut context, Some(next))
+                    .await
+                    .unwrap();
+
+                let mut context = make_context(other);
+                let next = StubNextExecutor::new(other == RecordType::A, other != RecordType::A);
+                run_selector(&selector, &mut context, Some(make_next(Arc::new(next))))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    has_answer_of_type(&context, other),
+                    !kept,
+                    "{preferred:?} {response:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
