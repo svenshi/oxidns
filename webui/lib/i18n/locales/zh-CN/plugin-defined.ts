@@ -2054,6 +2054,10 @@ export const zhCNPluginDefined = {
           label: "超时",
           description: "下载超时时间。",
         },
+        retries: {
+          label: "重试次数",
+          description: "下载失败或超时后的重试次数，等待时间逐次加倍。",
+        },
         outbound: {
           label: "出站配置",
           description:

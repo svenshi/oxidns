@@ -2246,6 +2246,11 @@ export const enUSPluginDefined = {
           label: "Timeout",
           description: "Download timeout.",
         },
+        retries: {
+          label: "Retries",
+          description:
+            "How many times a failed or timed out download is tried again, waiting twice as long each time.",
+        },
         outbound: {
           label: "Outbound profile",
           description:

@@ -119,6 +119,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
   type: download
   args:
     timeout: 30s
+    retries: 2
     outbound: remote
     socks5: "127.0.0.1:1080"
     downloads:
@@ -139,6 +140,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 
 - `downloads` 按声明顺序串行执行。
 - 单个下载失败只会写 warning 日志，不会阻止后续项继续下载。
+- `retries` 设置单个下载项失败或超时后的重试次数，默认 `0`，最大 `10`。重试前依次等待 1s、2s、4s……最长 30s；每次尝试都使用完整的 `timeout`，启动时补齐缺失文件也会重试。
 - 目标目录不存在时会自动创建。
 - 文件会先写入临时文件，再覆盖目标文件，避免半写入状态。
 - 配置 `outbound` 后，下载使用 `network.outbound.profiles` 中定义的解析器和代理。

@@ -141,6 +141,7 @@ mod tests {
             tag: "download_api_test".into(),
             client: HttpClient::new(HttpClientOptions::new(false, None)),
             timeout: Duration::from_secs(2),
+            retries: 0,
             downloads: urls
                 .iter()
                 .enumerate()
@@ -245,6 +246,33 @@ mod tests {
             std::fs::read_to_string(dir.path().join("1.txt")).unwrap(),
             "new"
         );
+        assert_eq!(executor.metrics.failure_total.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn retries_recover_a_failed_item_and_count_one_outcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, server) = mock_server(vec![500, 200, 500, 500]).await;
+        let mut executor = executor(
+            dir.path(),
+            &[format!("{url}/first"), format!("{url}/second")],
+        );
+        Arc::get_mut(&mut executor).unwrap().retries = 1;
+        let response = run(&executor, "{}").await;
+        assert_eq!(
+            body(response).await,
+            json!({"ok":false,"total":2,"succeeded":1,"failed":1})
+        );
+        assert_eq!(
+            server.await.unwrap(),
+            vec!["/first", "/first", "/second", "/second"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("0.txt")).unwrap(),
+            "new"
+        );
+        assert!(!dir.path().join("1.txt").exists());
+        assert_eq!(executor.metrics.success_total.load(Ordering::Relaxed), 1);
         assert_eq!(executor.metrics.failure_total.load(Ordering::Relaxed), 1);
     }
 

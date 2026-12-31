@@ -2253,6 +2253,11 @@ export const ruRUPluginDefined = {
           label: "Тайм-аут",
           description: "Тайм-аут загрузки.",
         },
+        retries: {
+          label: "Повторы",
+          description:
+            "Сколько раз повторить загрузку после ошибки или тайм-аута; задержка каждый раз удваивается.",
+        },
         outbound: {
           label: "Профиль исходящих подключений",
           description:

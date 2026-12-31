@@ -2704,6 +2704,14 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
         advanced: true,
       },
       {
+        key: "retries",
+        description: "下载失败或超时后的重试次数，等待时间逐次加倍。",
+        label: "重试次数",
+        type: "number",
+        default: 0,
+        advanced: true,
+      },
+      {
         key: "outbound",
         description:
           "引用 network.outbound.profiles 中的出站配置，用于统一控制下载解析器和代理。",

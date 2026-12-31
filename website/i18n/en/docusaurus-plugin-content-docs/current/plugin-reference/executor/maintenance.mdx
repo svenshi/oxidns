@@ -114,6 +114,7 @@ Downloads one or more `http/https` files into a local directory and overwrites t
   type: download
   args:
     timeout: 30s
+    retries: 2
     outbound: remote
     socks5: "127.0.0.1:1080"
     downloads:
@@ -134,6 +135,7 @@ Downloads one or more `http/https` files into a local directory and overwrites t
 
 - `downloads` run sequentially in declaration order.
 - A failed item only emits a warning log and does not stop later items.
+- `retries` sets how many times an item that fails or times out is tried again: `0` by default, `10` at most. The delay before each retry is 1s, 2s, 4s and so on, up to 30s. Every attempt has the whole `timeout`, and startup downloads are retried too.
 - Missing target directories are created automatically.
 - Files are written to a temporary path first and then moved into place.
 - When `outbound` is set, downloads use the resolver and proxy defined by the referenced `network.outbound.profiles` entry.
