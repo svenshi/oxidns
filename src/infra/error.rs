@@ -35,6 +35,11 @@ pub enum DnsError {
     #[error("Plugin error: {0}")]
     Plugin(String),
 
+    /// A network operation failed in a way that may not repeat: a connection
+    /// that broke, or a server that answered it can't serve the request now.
+    #[error("Plugin error: {0}")]
+    Transient(String),
+
     /// A supplied rule expression failed validation.
     #[error("Invalid rule: {0}")]
     InvalidRule(String),
@@ -123,6 +128,11 @@ impl DnsError {
     /// Create a configuration error
     pub fn config<S: Into<String>>(msg: S) -> Self {
         DnsError::Config(msg.into())
+    }
+
+    /// Create an error for a network failure that may not repeat
+    pub fn transient<S: Into<String>>(msg: S) -> Self {
+        DnsError::Transient(msg.into())
     }
 
     /// Create a plugin error

@@ -8,8 +8,8 @@
 //!
 //! Execution semantics:
 //! - each configured download runs sequentially in declaration order;
-//! - an item that fails is tried again up to `retries` times, with a growing
-//!   delay;
+//! - an item that fails in a way that may not repeat, or times out, is tried
+//!   again up to `retries` times, with a growing delay;
 //! - an item that still fails logs a warning and does not stop later items;
 //! - the executor always returns [`ExecStep::Next`]; and
 //! - the DNS request/response itself is never mutated.
@@ -86,6 +86,7 @@ struct DownloadMetrics {
     success_total: AtomicU64,
     failure_total: AtomicU64,
     timeout_total: AtomicU64,
+    retry_total: AtomicU64,
 }
 
 impl DownloadMetrics {
@@ -95,6 +96,7 @@ impl DownloadMetrics {
             success_total: AtomicU64::new(0),
             failure_total: AtomicU64::new(0),
             timeout_total: AtomicU64::new(0),
+            retry_total: AtomicU64::new(0),
         }
     }
 }
@@ -127,6 +129,12 @@ impl MetricSource for DownloadMetrics {
             "Total file downloads that timed out.",
             &labels,
             self.timeout_total.load(Ordering::Relaxed),
+        ));
+        sink.emit(MetricSample::counter(
+            "download_retry_total",
+            "Total retry attempts of file downloads, whatever their outcome.",
+            &labels,
+            self.retry_total.load(Ordering::Relaxed),
         ));
     }
 }
@@ -192,6 +200,14 @@ impl std::fmt::Display for DownloadFailure {
     }
 }
 
+impl DownloadFailure {
+    /// Whether another attempt could succeed. A missing file, a refused
+    /// certificate or a full disk would only fail again.
+    fn may_not_repeat(&self) -> bool {
+        matches!(self, Self::TimedOut | Self::Failed(DnsError::Transient(_)))
+    }
+}
+
 /// Delay before the given retry, counted from 1: 1s, 2s, 4s and so on.
 fn retry_delay(retry: u32) -> Duration {
     Duration::from_secs(1 << (retry - 1).min(5)).min(MAX_RETRY_DELAY)
@@ -253,8 +269,9 @@ impl DownloadRuntime {
         (success_count, failure_count)
     }
 
-    /// Downloads one item, trying again up to `retries` times. Every attempt
-    /// has the whole `timeout`; the outcome is that of the last one.
+    /// Downloads one item, trying again up to `retries` times after a failure
+    /// that may not repeat. Every attempt has the whole `timeout`; the outcome
+    /// is that of the last one.
     async fn download_with_retries(
         &self,
         item: &DownloadTarget,
@@ -266,7 +283,7 @@ impl DownloadRuntime {
                 Ok(Err(err)) => DownloadFailure::Failed(err),
                 Err(_) => DownloadFailure::TimedOut,
             };
-            if retry >= self.retries {
+            if retry >= self.retries || !failure.may_not_repeat() {
                 return Err(failure);
             }
             retry += 1;
@@ -282,6 +299,7 @@ impl DownloadRuntime {
                 "download attempt failed; trying again"
             );
             sleep(delay).await;
+            self.metrics.retry_total.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -302,6 +320,7 @@ pub struct DownloadFactory;
 impl PluginFactory for DownloadFactory {
     fn validate_config(&self, plugin_config: &PluginConfig) -> Result<()> {
         let cfg = download_config(plugin_config)?;
+        checked_retries(&plugin_config.tag, cfg.retries)?;
         resolve_download_targets(&plugin_config.tag, cfg.downloads).map(|_| ())
     }
 
@@ -462,23 +481,26 @@ fn build_download_runtime_config(plugin_config: &PluginConfig) -> Result<Downloa
         |raw| DnsError::plugin(format!("invalid download socks5 proxy '{}'", raw)),
     )?;
 
-    let retries = cfg.retries.unwrap_or(0);
-    if retries > MAX_RETRIES {
-        return Err(DnsError::plugin(format!(
-            "plugin '{}' field 'args.retries' must be at most {}",
-            plugin_config.tag, MAX_RETRIES
-        )));
-    }
-
     Ok(DownloadRuntimeConfig {
         timeout: cfg.timeout.unwrap_or(DEFAULT_TIMEOUT),
-        retries,
+        retries: checked_retries(&plugin_config.tag, cfg.retries)?,
         downloads: resolve_download_targets(&plugin_config.tag, cfg.downloads)?,
         insecure_skip_verify,
         startup_if_missing: cfg.startup_if_missing.unwrap_or(true),
         raw_socks5: cfg.socks5,
         http_options,
     })
+}
+
+/// The configured `retries`, none by default.
+fn checked_retries(plugin_tag: &str, retries: Option<u32>) -> Result<u32> {
+    match retries.unwrap_or(0) {
+        retries @ 0..=MAX_RETRIES => Ok(retries),
+        _ => Err(DnsError::plugin(format!(
+            "plugin '{}' field 'args.retries' must be at most {}",
+            plugin_tag, MAX_RETRIES
+        ))),
+    }
 }
 
 fn download_config(plugin_config: &PluginConfig) -> Result<DownloadConfig> {
@@ -679,7 +701,14 @@ mod tests {
                 "{retries}\ndownloads:\n  - url: https://example.com/a.txt\n    dir: /tmp\n"
             );
             let args = serde_yaml_ng::from_str(&args).unwrap();
-            build_download_runtime_config(&plugin_config("dl", "download", Some(args)))
+            let config = plugin_config("dl", "download", Some(args));
+            let runtime = build_download_runtime_config(&config);
+            // Validation refuses what building the plugin would.
+            assert_eq!(
+                DownloadFactory.validate_config(&config).is_ok(),
+                runtime.is_ok()
+            );
+            runtime
         };
         assert_eq!(config("").unwrap().retries, 0);
         assert_eq!(config("retries: 10").unwrap().retries, 10);

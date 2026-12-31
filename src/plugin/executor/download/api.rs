@@ -134,7 +134,9 @@ mod tests {
 
     use super::*;
     use crate::infra::network::http_client::{HttpClient, HttpClientOptions};
-    use crate::plugin::executor::download::{DownloadMetrics, DownloadTarget};
+    use crate::plugin::executor::download::{DownloadFactory, DownloadMetrics, DownloadTarget};
+    use crate::plugin::test_utils::plugin_config;
+    use crate::plugin::{PluginBuildSession, PluginFactory};
 
     fn executor(dir: &Path, urls: &[String]) -> Arc<DownloadRuntime> {
         Arc::new(DownloadRuntime {
@@ -178,22 +180,51 @@ mod tests {
     }
 
     async fn mock_server(statuses: Vec<u16>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let reply = |status| {
+            format!("HTTP/1.1 {status} Test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nnew")
+        };
+        raw_server(
+            statuses
+                .into_iter()
+                .map(|status| Some(reply(status)))
+                .collect(),
+        )
+        .await
+    }
+
+    /// Answers each connection in turn with the bytes given, or not at all
+    /// with none. Gives the paths asked for.
+    async fn raw_server(
+        replies: Vec<Option<String>>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
-            timeout(Duration::from_secs(5), async move {
-                let mut paths = Vec::new();
-                for status in statuses {
+            timeout(Duration::from_secs(30), async move {
+                let (mut paths, mut unanswered) = (Vec::new(), Vec::new());
+                for reply in replies {
                     let (mut stream, _) = listener.accept().await.unwrap();
                     let mut request = Vec::new();
                     while !request.ends_with(b"\r\n\r\n") {
                         request.push(stream.read_u8().await.unwrap());
                     }
-                    paths.push(String::from_utf8(request).unwrap().split_whitespace().nth(1).unwrap().into());
-                    stream.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nnew").as_bytes()).await.unwrap();
+                    paths.push(
+                        String::from_utf8(request)
+                            .unwrap()
+                            .split_whitespace()
+                            .nth(1)
+                            .unwrap()
+                            .into(),
+                    );
+                    match reply {
+                        Some(reply) => stream.write_all(reply.as_bytes()).await.unwrap(),
+                        None => unanswered.push(stream),
+                    }
                 }
                 paths
-            }).await.unwrap()
+            })
+            .await
+            .unwrap()
         });
         (url, task)
     }
@@ -274,6 +305,86 @@ mod tests {
         assert!(!dir.path().join("1.txt").exists());
         assert_eq!(executor.metrics.success_total.load(Ordering::Relaxed), 1);
         assert_eq!(executor.metrics.failure_total.load(Ordering::Relaxed), 1);
+        assert_eq!(executor.metrics.retry_total.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failure_that_would_repeat_is_not_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, server) = mock_server(vec![404]).await;
+        let mut executor = executor(dir.path(), &[format!("{url}/gone")]);
+        Arc::get_mut(&mut executor).unwrap().retries = 2;
+        let response = run(&executor, "{}").await;
+        assert_eq!(body(response).await["failed"], 1);
+        assert_eq!(server.await.unwrap(), vec!["/gone"]);
+        assert_eq!(executor.metrics.failure_total.load(Ordering::Relaxed), 1);
+        assert_eq!(executor.metrics.retry_total.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn a_retry_recovers_from_a_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let whole = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nnew";
+        let (url, server) = raw_server(vec![None, Some(whole.into())]).await;
+        let mut executor = executor(dir.path(), &[format!("{url}/slow")]);
+        let runtime = Arc::get_mut(&mut executor).unwrap();
+        (runtime.timeout, runtime.retries) = (Duration::from_secs(3), 1);
+        let response = run(&executor, "{}").await;
+        assert_eq!(body(response).await["succeeded"], 1);
+        assert_eq!(server.await.unwrap(), vec!["/slow", "/slow"]);
+        assert_eq!(executor.metrics.success_total.load(Ordering::Relaxed), 1);
+        assert_eq!(executor.metrics.timeout_total.load(Ordering::Relaxed), 0);
+        assert_eq!(executor.metrics.retry_total.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn attempts_that_break_off_keep_the_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("0.txt");
+        std::fs::write(&target, "old").unwrap();
+        let part = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnew";
+        let (url, server) = raw_server(vec![Some(part.into()); 2]).await;
+        let mut executor = executor(dir.path(), &[format!("{url}/file")]);
+        Arc::get_mut(&mut executor).unwrap().retries = 1;
+        let response = run(&executor, "{}").await;
+        assert_eq!(body(response).await["failed"], 1);
+        assert_eq!(server.await.unwrap(), vec!["/file", "/file"]);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(executor.metrics.failure_total.load(Ordering::Relaxed), 1);
+        assert_eq!(executor.metrics.retry_total.load(Ordering::Relaxed), 1);
+    }
+
+    /// Runs what the plugin does before the server starts, with one retry.
+    async fn start_up(dir: &Path, url: &str) -> crate::infra::error::Result<()> {
+        let args = serde_yaml_ng::from_str(&format!(
+            "retries: 1\ndownloads:\n  - url: '{url}/rules.txt'\n    dir: '{}'\n",
+            dir.display()
+        ))
+        .unwrap();
+        let config = plugin_config("download_startup_test", "download", Some(args));
+        DownloadFactory
+            .prepare_startup(&config, &PluginBuildSession::new())
+            .await
+    }
+
+    #[tokio::test]
+    async fn startup_retries_a_missing_file_until_the_retries_run_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, server) = mock_server(vec![503, 200]).await;
+        start_up(dir.path(), &url).await.unwrap();
+        assert_eq!(server.await.unwrap(), vec!["/rules.txt", "/rules.txt"]);
+        let target = dir.path().join("rules.txt");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        // Already there, it isn't asked for.
+        start_up(dir.path(), "http://127.0.0.1:9").await.unwrap();
+
+        std::fs::remove_file(&target).unwrap();
+        let (url, server) = mock_server(vec![503, 503]).await;
+        let err = start_up(dir.path(), &url).await.unwrap_err();
+        assert!(err.to_string().contains("startup download failed"), "{err}");
+        assert_eq!(server.await.unwrap(), vec!["/rules.txt", "/rules.txt"]);
+        assert!(!target.exists());
     }
 
     #[tokio::test]

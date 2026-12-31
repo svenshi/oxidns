@@ -135,7 +135,9 @@ Downloads one or more `http/https` files into a local directory and overwrites t
 
 - `downloads` run sequentially in declaration order.
 - A failed item only emits a warning log and does not stop later items.
-- `retries` sets how many times an item that fails or times out is tried again: `0` by default, `10` at most. The delay before each retry is 1s, 2s, 4s and so on, up to 30s. Every attempt has the whole `timeout`, and startup downloads are retried too.
+- `retries` sets how many times an item that fails or times out is tried again: `0` by default, `10` at most. The delay before each retry is 1s, 2s, 4s and so on, up to 30s. Every attempt has the whole `timeout`.
+- Only failures that may not repeat are retried: connection errors, timeouts, and HTTP `5xx`, `429` and `408`. Other statuses (such as `404`, `401` and `403`), TLS certificate errors and local file errors are not.
+- Files missing at startup are retried too. They are downloaded one after another and the server starts after the last one, so each missing file can delay startup by up to (`retries` + 1) × `timeout`, plus the delays before the retries. With `timeout: 30s` and `retries: 2`, that is up to 93s for each file.
 - Missing target directories are created automatically.
 - Files are written to a temporary path first and then moved into place.
 - When `outbound` is set, downloads use the resolver and proxy defined by the referenced `network.outbound.profiles` entry.

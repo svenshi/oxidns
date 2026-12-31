@@ -2249,7 +2249,7 @@ export const enUSPluginDefined = {
         retries: {
           label: "Retries",
           description:
-            "How many times a failed or timed out download is tried again, waiting twice as long each time.",
+            "How many times a download is tried again after a connection error, a timeout or a server error, waiting twice as long each time.",
         },
         outbound: {
           label: "Outbound profile",
@@ -2277,6 +2277,7 @@ export const enUSPluginDefined = {
           download_success_total: "Download successful",
           download_failure_total: "Download failed",
           download_timeout_total: "Download timeout",
+          download_retry_total: "Download retries",
         },
         help: {
           download_success_total:
@@ -2285,6 +2286,8 @@ export const enUSPluginDefined = {
             "The total number of failed downloads (excluding timeouts).",
           download_timeout_total:
             "The total number of file downloads interrupted by timeouts.",
+          download_retry_total:
+            "The total number of retry attempts of file downloads, whatever their outcome.",
         },
       },
     },

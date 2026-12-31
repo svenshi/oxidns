@@ -216,10 +216,14 @@ impl HttpClient {
 
         for redirect_count in 0..=options.max_redirects {
             let request = build_hyper_request(&method, &options)?;
-            let response =
-                self.client.request(request).await.map_err(|err| {
-                    DnsError::plugin(format!("request failed for '{label}': {err}"))
-                })?;
+            let response = self.client.request(request).await.map_err(|err| {
+                let message = format!("request failed for '{label}': {err}");
+                if is_certificate_error(&err) {
+                    DnsError::plugin(message)
+                } else {
+                    DnsError::transient(message)
+                }
+            })?;
 
             let status = response.status();
             if status.is_success() {
@@ -260,11 +264,16 @@ impl HttpClient {
             }
 
             drain_response_body(response.into_body()).await?;
-            return Err(DnsError::plugin(format!(
+            let message = format!(
                 "request failed for '{}': unexpected status {}",
                 request_label(&method, options.url.as_str()),
                 format_status(status)
-            )));
+            );
+            return Err(if is_transient_status(status) {
+                DnsError::transient(message)
+            } else {
+                DnsError::plugin(message)
+            });
         }
 
         Err(DnsError::plugin(format!(
@@ -304,6 +313,32 @@ fn build_hyper_request(
                 err
             ))
         })
+}
+
+/// Whether the same request may be served later: the server failed or timed
+/// out, or asked for fewer requests.
+fn is_transient_status(status: StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
+}
+
+/// Whether a request failed because the server's certificate was refused.
+fn is_certificate_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(err);
+    while let Some(err) = current {
+        if let Some(tls) = err.downcast_ref::<rustls::Error>() {
+            return matches!(tls, rustls::Error::InvalidCertificate(_));
+        }
+        // An I/O error's `source` skips the error it wraps.
+        current = match err.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
+            Some(inner) => Some(inner),
+            None => err.source(),
+        };
+    }
+    false
 }
 
 #[derive(Debug, Clone)]
@@ -354,7 +389,7 @@ impl Service<Uri> for HttpConnector {
 pub async fn drain_response_body(mut body: Incoming) -> Result<()> {
     while let Some(frame) = body.frame().await {
         frame.map_err(|err| {
-            DnsError::plugin(format!("failed to read http response body: {}", err))
+            DnsError::transient(format!("failed to read http response body: {}", err))
         })?;
     }
     Ok(())
@@ -399,7 +434,7 @@ where
         let frame = match frame_result {
             Ok(frame) => frame,
             Err(err) => {
-                return Err(DnsError::plugin(format!(
+                return Err(DnsError::transient(format!(
                     "failed to read response body: {err}"
                 )));
             }
@@ -640,6 +675,72 @@ mod tests {
         );
         assert_eq!(parse_uri_host_ip_literal("::1"), None);
         assert_eq!(parse_uri_host_ip_literal("example.com"), None);
+    }
+
+    #[test]
+    fn test_transient_statuses() {
+        for status in [408, 429, 500, 502, 503, 504] {
+            assert!(is_transient_status(StatusCode::from_u16(status).unwrap()));
+        }
+        for status in [400, 401, 403, 404, 410] {
+            assert!(!is_transient_status(StatusCode::from_u16(status).unwrap()));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_download_tells_transient_failures_from_permanent_ones() {
+        let dir = TempDir::new().expect("temp directory should be created");
+        let client = HttpClient::new(HttpClientOptions::new(false, None));
+        let download = async |url: String, path: PathBuf| {
+            client
+                .download(HttpRequestOptions::from_url(url), &path)
+                .await
+                .expect_err("download should fail")
+        };
+
+        // Nothing listens on the port any more.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let err = download(format!("http://{addr}/a"), dir.path().join("a")).await;
+        assert!(matches!(err, DnsError::Transient(_)), "{err:?}");
+
+        // A certificate no bundled root signed.
+        let (addr, server) = start_untrusted_https_server().await;
+        let err = download(format!("https://{addr}/a"), dir.path().join("a")).await;
+        assert!(matches!(err, DnsError::Plugin(_)), "{err:?}");
+        server.abort();
+
+        // The target's directory can't be created: a file is in its place.
+        let (addr, server) = start_stalled_http_server().await;
+        std::fs::write(dir.path().join("file"), b"").unwrap();
+        let err = download(format!("http://{addr}/a"), dir.path().join("file/a")).await;
+        assert!(matches!(err, DnsError::Plugin(_)), "{err:?}");
+        server.abort();
+    }
+
+    async fn start_untrusted_https_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/server-tls");
+        let cert = CertificateDer::from_pem_file(format!("{fixtures}/cert.pem")).unwrap();
+        let key = PrivateKeyDer::from_pem_file(format!("{fixtures}/key.pem")).unwrap();
+        let provider = crate::infra::network::tls_config::crypto_provider();
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ = acceptor.accept(stream).await;
+        });
+        (addr, task)
     }
 
     #[tokio::test]

@@ -2256,7 +2256,7 @@ export const ruRUPluginDefined = {
         retries: {
           label: "Повторы",
           description:
-            "Сколько раз повторить загрузку после ошибки или тайм-аута; задержка каждый раз удваивается.",
+            "Сколько раз повторить загрузку после ошибки соединения, тайм-аута или ошибки сервера; задержка каждый раз удваивается.",
         },
         outbound: {
           label: "Профиль исходящих подключений",
@@ -2284,6 +2284,7 @@ export const ruRUPluginDefined = {
           download_success_total: "Успешные загрузки",
           download_failure_total: "Неудачные загрузки",
           download_timeout_total: "Тайм-ауты загрузки",
+          download_retry_total: "Повторы загрузки",
         },
         help: {
           download_success_total:
@@ -2292,6 +2293,8 @@ export const ruRUPluginDefined = {
             "Общее число неудачных загрузок (без учёта тайм-аутов).",
           download_timeout_total:
             "Общее число загрузок файлов, прерванных по тайм-ауту.",
+          download_retry_total:
+            "Общее число повторных попыток загрузки файлов независимо от результата.",
         },
       },
     },

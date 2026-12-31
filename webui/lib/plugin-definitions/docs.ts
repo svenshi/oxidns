@@ -537,7 +537,7 @@ export const pluginFieldDocs = {
     timeout:
       "- 类型：`duration`；必填：否；默认值：`30s`\n- 作用：下载超时时间。",
     retries:
-      "- 类型：`integer`；必填：否；默认值：`0`；最大值：`10`\n- 作用：单个下载项失败或超时后的重试次数。\n- 说明：重试前的等待时间依次为 1s、2s、4s……最长 30s；每次尝试都使用完整的 `timeout`。",
+      "- 类型：`integer`；必填：否；默认值：`0`；最大值：`10`\n- 作用：单个下载项遇到连接错误、超时、HTTP `5xx`、`429` 或 `408` 后的重试次数；其他失败不重试。\n- 说明：重试前的等待时间依次为 1s、2s、4s……最长 30s；每次尝试都使用完整的 `timeout`。启动时补齐缺失文件也会重试，会相应推迟启动。",
     outbound:
       "- 类型：`string`；必填：否；默认值：无\n- 作用：引用 `network.outbound.profiles` 中的出站配置，用于统一控制下载解析器和代理。\n- 说明：同时配置 `outbound` 和 `socks5` 时，`socks5` 会覆盖 profile 代理但保留 profile resolver。",
     socks5:
