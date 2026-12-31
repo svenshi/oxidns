@@ -651,6 +651,11 @@ export const zhCNPluginDefined = {
           label: "接管阈值(ms)",
           description: "定义备用路径的等待阈值；0 表示无需等待即可执行和接管。",
         },
+        fallback_rcodes: {
+          label: "回退响应码",
+          description:
+            "主路径返回任一指定 RCODE 时立即切换到备用路径；支持数字及大小写不敏感的英文名称。空数组不按 RCODE 回退。",
+        },
         always_standby: {
           label: "备用路径并行待命",
           description: "控制备用路径是否与主路径同时待命。",
@@ -669,7 +674,8 @@ export const zhCNPluginDefined = {
         },
         help: {
           fallback_primary_total: "主执行器被调用的总次数。",
-          fallback_primary_error_total: "主执行器未能产生响应的总次数。",
+          fallback_primary_error_total:
+            "主执行器未能产生可接受响应的总次数（包含命中回退响应码）。",
           fallback_secondary_total: "备用执行器被调用的总次数。",
         },
         derived: {

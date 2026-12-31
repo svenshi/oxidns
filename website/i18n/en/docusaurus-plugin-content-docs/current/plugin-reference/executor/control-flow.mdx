@@ -155,6 +155,8 @@ Runs a primary executor first and falls back to a secondary executor when the pr
     secondary: "forward_stable"
     # Let the backup take over after 200 ms
     threshold: 200
+    # Fall back on SERVFAIL or REFUSED
+    fallback_rcodes: [SERVFAIL, 5]
     # Keep the backup running in parallel for lower tail latency
     always_standby: true
 ```
@@ -178,6 +180,12 @@ Runs a primary executor first and falls back to a secondary executor when the pr
 - Purpose: Standby delay; `0` allows immediate execution and takeover.
 - Compatibility: Earlier versions treated explicit `0` as `500` ms. Set `500` explicitly to preserve that behavior.
 
+#### `fallback_rcodes`
+
+- Type: `array`; Required: no; Default: `[]`
+- Accepts decimal integers (0–65535) and case-insensitive standard RCODE mnemonics, e.g. `[2, refused]`. Numeric strings are also supported.
+- A matching primary response is a failure: trigger or release the secondary immediately, without waiting for the threshold. Omit the field or use `[]` to accept any primary response as before. Secondary responses are not filtered.
+
 #### `always_standby`
 
 - Type: `boolean`; Required: no; Default: `false`
@@ -190,7 +198,7 @@ Runs a primary executor first and falls back to a secondary executor when the pr
 
 ### Behavior
 
-- Provides controlled degradation instead of unconditional double-querying.
+- Provides controlled degradation instead of unconditional double-querying. A primary response matching `fallback_rcodes` is counted as a primary failure.
 - Useful when one path is usually faster but another path is more complete or stable.
 - With `short_circuit` enabled, the winning branch writes its response and then immediately stops the remaining executor chain.
 

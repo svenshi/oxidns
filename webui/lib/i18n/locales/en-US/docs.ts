@@ -154,6 +154,8 @@ export const enUSDocs = {
       "- Type: `string`; Required: Yes; Default: None\n- Function: Specify the secondary executor.",
     threshold:
       "- Type: `integer`; required: no; default value: `500`\n- Unit: milliseconds\n- Function: Sets the standby delay; 0 allows immediate execution and takeover.",
+    fallback_rcodes:
+      "- Type: `array`; Required: No; Default: `[]`\n- Treat matching primary RCODEs as failures and allow immediate secondary takeover. Accepts decimal integers (0–65535) and case-insensitive standard mnemonics, e.g. `[SERVFAIL, 5]`. Only the primary is filtered; an empty list preserves existing behavior.",
     always_standby:
       "- Type: `boolean`; required: no; default value: `false`\n- Function: Control whether the backup path is on standby at the same time as the main path.",
     short_circuit:

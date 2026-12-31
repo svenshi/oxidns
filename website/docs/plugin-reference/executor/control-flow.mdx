@@ -163,6 +163,8 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
     secondary: "forward_stable"
     # 主路径超过 200ms 后允许备用路径接管
     threshold: 200
+    # 主链返回 SERVFAIL 或 REFUSED 时回退
+    fallback_rcodes: [SERVFAIL, 5]
     # 让备用路径始终并行待命，换取更低尾延迟
     always_standby: true
 ```
@@ -186,6 +188,12 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - 作用：定义备用路径的等待阈值；设为 `0` 时，无需等待即可执行和接管。
 - 兼容性：早期版本将显式 `0` 按 `500` 毫秒处理；若需保持原行为，请显式配置 `500`。
 
+#### `fallback_rcodes`
+
+- 类型：`array`；必填：否；默认值：`[]`
+- 支持十进制整数（0–65535）及大小写不敏感的标准 RCODE 英文名称，例如 `[2, refused]`，也支持数字字符串。
+- 主链返回列表内任一响应码时视为失败，立即启动或释放备用链，无需等待阈值。省略字段或设置 `[]` 保持原有行为（接受任意主链响应）。备用链的响应码不受此列表限制。
+
 #### `always_standby`
 
 - 类型：`boolean`；必填：否；默认值：`false`
@@ -200,7 +208,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 
 - 正向启动主路径。
 - 到达阈值或主路径失败后启动/释放备用路径。
-- 谁先拿到有效响应，谁赢。
+- 谁先拿到有效响应，谁赢；命中 `fallback_rcodes` 的主链响应计为主链失败。
 - 另一分支会被取消。
 - 开启 `short_circuit` 时，胜出分支写回响应后会直接结束后续 executor 链。
 

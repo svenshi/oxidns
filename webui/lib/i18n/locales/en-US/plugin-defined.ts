@@ -719,6 +719,11 @@ export const enUSPluginDefined = {
           description:
             "Sets the standby delay; 0 allows immediate execution and takeover.",
         },
+        fallback_rcodes: {
+          label: "Fallback RCODEs",
+          description:
+            "Primary responses with any listed RCODE trigger immediate fallback. Accepts decimal numbers and case-insensitive mnemonics; an empty array disables RCODE-based fallback.",
+        },
         always_standby: {
           label: "Alternate path on standby in parallel",
           description:
@@ -740,7 +745,7 @@ export const enUSPluginDefined = {
           fallback_primary_total:
             "The total number of times the main executor has been called.",
           fallback_primary_error_total:
-            "The total number of times the main executor failed to respond.",
+            "The total number of times the primary failed to produce an acceptable response, including configured fallback RCODEs.",
           fallback_secondary_total:
             "The total number of times the backup executor has been called.",
         },
