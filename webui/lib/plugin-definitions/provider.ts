@@ -28,6 +28,18 @@ export const providerPluginDefinitions: PluginKindDefinition[] = [
         false,
         "指定外部规则文件路径列表。",
       ),
+      {
+        key: "file_format",
+        description: "选择 files 的格式：域名表达式或标准 hosts。",
+        label: "文件格式",
+        type: "select",
+        default: "rules",
+        options: [
+          { label: "域名表达式", value: "rules" },
+          { label: "标准 hosts（精确匹配）", value: "hosts" },
+          { label: "标准 hosts（含子域名）", value: "hosts_suffix" },
+        ],
+      },
       stringArrayField(
         "sets",
         "下游 Provider",

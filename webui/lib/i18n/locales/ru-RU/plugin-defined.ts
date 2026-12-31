@@ -2883,6 +2883,16 @@ export const ruRUPluginDefined = {
           label: "Введите значение",
           example: "/etc/oxidns/domains.txt",
         },
+        file_format: {
+          label: "Формат файлов",
+          description:
+            "Формат файлов: выражения доменных имён или стандартный hosts.",
+          options: {
+            rules: "Выражения доменных имён",
+            hosts: "Стандартный hosts (точное совпадение)",
+            hosts_suffix: "Стандартный hosts (с поддоменами)",
+          },
+        },
         sets: {
           label: "Связанные провайдеры",
           description:

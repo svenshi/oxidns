@@ -74,6 +74,29 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
   - 文件内容会在初始化或 `reload_provider` 时重新读取，并编译进当前 provider 的本地 matcher。
   - 无效规则被跳过；若 reload 后因无效规则而完全没有可用的本地规则，保留上一次非空本地快照并报告 reload 失败。主动清空文件仍然生效。
 
+#### `file_format`
+
+- 类型：`string`；必填：否；默认值：`rules`
+- 作用：选择 `files` 中所有文件的格式。`exps` 始终按域名表达式解析。
+- 可选值：
+  - `rules`：每行一条域名表达式。
+  - `hosts`：标准 hosts 格式 `<IP> <hostname> [aliases...]`，只匹配主机名本身。
+  - `hosts_suffix`：同样读取标准 hosts 格式，但同时匹配其子域名。
+- hosts 格式说明：
+  - 忽略 IP 部分，`#` 之后的内容视为注释。
+  - 忽略不含 `.` 的名称和本身就是 IP 的名称，例如 `localhost`、`broadcasthost`、`0.0.0.0`。
+  - 不以 IP 开头的行会汇总告警并跳过。
+- 示例：直接使用公共 hosts 拦截列表，无需转换。
+
+```yaml
+- tag: block_hosts
+  type: domain_set
+  args:
+    files:
+      - "/etc/oxidns/StevenBlack-hosts.txt"
+    file_format: hosts_suffix
+```
+
 #### `sets`
 
 - 类型：`array`；必填：否；默认值：空数组

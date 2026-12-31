@@ -74,6 +74,29 @@ Provides a high-performance domain rule set that can be referenced by plugins su
   - File contents are re-read during initialization or `reload_provider` and compiled into the current provider's local matcher.
   - Invalid rules are skipped. If invalid rules leave a reload with no usable local rules, a previous non-empty local snapshot is retained and reload reports failure. An intentionally empty file can still clear the local snapshot.
 
+#### `file_format`
+
+- Type: `string`; Required: no; Default: `rules`
+- Purpose: Chooses the format of every file in `files`. `exps` are always domain expressions.
+- Values:
+  - `rules`: one domain expression per line.
+  - `hosts`: standard hosts lines, `<IP> <hostname> [aliases...]`. A hostname matches only itself.
+  - `hosts_suffix`: standard hosts lines too, but subdomains match as well.
+- Notes on the hosts formats:
+  - The IP address is ignored, and everything after `#` is a comment.
+  - Names without a dot and names that are IP addresses are ignored, such as `localhost`, `broadcasthost`, and `0.0.0.0`.
+  - Lines that do not start with an IP address are skipped with summarized warnings.
+- Example: use a public hosts blocklist as it is, with no conversion.
+
+```yaml
+- tag: block_hosts
+  type: domain_set
+  args:
+    files:
+      - "/etc/oxidns/StevenBlack-hosts.txt"
+    file_format: hosts_suffix
+```
+
 #### `sets`
 
 - Type: `array`; Required: no; Default: empty array

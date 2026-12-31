@@ -2868,6 +2868,16 @@ export const enUSPluginDefined = {
           label: "Enter value",
           example: "/etc/oxidns/domains.txt",
         },
+        file_format: {
+          label: "File format",
+          description:
+            "Choose how files are read: as domain expressions or as standard hosts files.",
+          options: {
+            rules: "Domain expressions",
+            hosts: "Standard hosts (exact)",
+            hosts_suffix: "Standard hosts (with subdomains)",
+          },
+        },
         sets: {
           label: "Downstream Provider",
           description:
