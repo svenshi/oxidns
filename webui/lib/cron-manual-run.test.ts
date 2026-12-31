@@ -174,7 +174,13 @@ describe("cron manual run", () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse(200, {
         ok: true,
-        jobs: { job: { current_run: null, last_manual_run: null } },
+        jobs: {
+          job: {
+            current_run: null,
+            last_manual_run: null,
+            last_scheduled_run: null,
+          },
+        },
       }),
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -288,7 +294,13 @@ describe("cron manual run", () => {
     const lost = reconcileCronManualRunViews(
       { job: acceptCronManualRun(beginCronManualRun(undefined), 9) },
       ["job"],
-      { job: { current_run: null, last_manual_run: null } },
+      {
+        job: {
+          current_run: null,
+          last_manual_run: null,
+          last_scheduled_run: null,
+        },
+      },
     );
     expect(lost.effects).toEqual([
       { jobName: "job", type: "lost", executorErrorCount: 0 },
@@ -366,6 +378,7 @@ describe("cron manual run", () => {
         executor_error_count: 0,
         completed_at_ms: 10,
       },
+      last_scheduled_run: null,
     };
     const result = reconcileCronManualRunViews(
       {
@@ -414,6 +427,7 @@ function runSnapshot(
       started_at_ms: 1,
     },
     last_manual_run: null,
+    last_scheduled_run: null,
   };
 }
 
@@ -430,5 +444,6 @@ function completedSnapshot(
       executor_error_count: executorErrorCount,
       completed_at_ms: 2,
     },
+    last_scheduled_run: null,
   };
 }

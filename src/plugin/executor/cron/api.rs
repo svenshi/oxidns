@@ -169,8 +169,7 @@ mod tests {
     use super::*;
     use crate::infra::task::{ManagedTaskHandle, TaskOptions, spawn_fixed_isolated};
     use crate::plugin::executor::cron::{
-        CronCurrentRun, CronCurrentRunStatus, CronManualRunResult, CronManualRunStatus,
-        CronRunTrigger,
+        CronCurrentRun, CronCurrentRunStatus, CronRunResult, CronRunStatus, CronRunTrigger,
     };
 
     fn api_job(handle: ManagedTaskHandle) -> CronApiJob {
@@ -312,11 +311,17 @@ mod tests {
                 status: CronCurrentRunStatus::Pending,
                 started_at_ms: 100,
             });
-            snapshot.last_manual_run = Some(CronManualRunResult {
+            snapshot.last_manual_run = Some(CronRunResult {
                 run_id: 3,
-                status: CronManualRunStatus::CompletedWithErrors,
+                status: CronRunStatus::CompletedWithErrors,
                 executor_error_count: 2,
                 completed_at_ms: 90,
+            });
+            snapshot.last_scheduled_run = Some(CronRunResult {
+                run_id: 2,
+                status: CronRunStatus::Completed,
+                executor_error_count: 0,
+                completed_at_ms: 80,
             });
         });
         let handler = CronJobsStatusHandler {
@@ -354,6 +359,19 @@ mod tests {
         assert_eq!(
             payload["jobs"]["z-active"]["last_manual_run"]["executor_error_count"],
             2
+        );
+        assert_eq!(
+            payload["jobs"]["z-active"]["last_scheduled_run"],
+            serde_json::json!({
+                "run_id": 2,
+                "status": "completed",
+                "executor_error_count": 0,
+                "completed_at_ms": 80,
+            })
+        );
+        assert_eq!(
+            payload["jobs"]["a-idle"]["last_scheduled_run"],
+            serde_json::Value::Null
         );
 
         active_handle.stop().await;
