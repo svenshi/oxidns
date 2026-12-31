@@ -610,6 +610,7 @@ impl RegexIndexBuilder {
         }
 
         let matcher = RegexSetBuilder::new(&self.patterns)
+            .case_insensitive(true)
             .build()
             .map_err(|e| DnsError::plugin(format!("failed to build hosts regex matcher: {}", e)))?;
 
@@ -1076,6 +1077,28 @@ mod tests {
         assert_eq!(
             ctx.response().expect("response should exist").answer_ips(),
             vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11))]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_hosts_regexp_ignores_case() {
+        let plugin = build_plugin(HostsConfig {
+            entries: vec!["regexp:^WWW\\.Example\\.com$ 192.0.2.1".to_string()],
+            ..HostsConfig::default()
+        });
+
+        let mut context = make_context("www.example.com.", RecordType::A);
+        plugin
+            .execute(&mut context)
+            .await
+            .expect("execute should work");
+
+        assert_eq!(
+            context
+                .response()
+                .expect("response should exist")
+                .answer_ips(),
+            vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))]
         );
     }
 
