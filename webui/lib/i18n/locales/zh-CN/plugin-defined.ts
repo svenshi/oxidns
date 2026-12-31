@@ -2054,6 +2054,11 @@ export const zhCNPluginDefined = {
           label: "超时",
           description: "下载超时时间。",
         },
+        retries: {
+          label: "重试次数",
+          description:
+            "连接错误、超时或服务器错误后的重试次数，等待时间逐次加倍。",
+        },
         outbound: {
           label: "出站配置",
           description:
@@ -2079,11 +2084,13 @@ export const zhCNPluginDefined = {
           download_success_total: "下载成功",
           download_failure_total: "下载失败",
           download_timeout_total: "下载超时",
+          download_retry_total: "下载重试",
         },
         help: {
           download_success_total: "成功完成的文件下载总次数。",
           download_failure_total: "下载失败的总次数（不含超时）。",
           download_timeout_total: "因超时中断的文件下载总次数。",
+          download_retry_total: "文件下载的重试总次数，不论结果。",
         },
       },
     },

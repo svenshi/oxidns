@@ -132,7 +132,7 @@ const EXPECTED_ADVANCED_FIELDS: Record<string, string[]> = {
     "outbound",
     "socks5",
   ],
-  "executor/download": ["timeout", "outbound", "socks5"],
+  "executor/download": ["timeout", "retries", "outbound", "socks5"],
   "executor/cron": ["timezone"],
   "matcher/time": ["timezone"],
   "matcher/rate_limiter": ["mask4", "mask6"],

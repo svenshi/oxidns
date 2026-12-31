@@ -561,6 +561,8 @@ export const enUSDocs = {
       "- Type: `string`; Required: No; Default: Deduced from URL path\n- Function: The target file name of the download item.",
     timeout:
       "- Type: `duration`; Required: No; Default value: `30s`\n- Function: Download timeout.",
+    retries:
+      "- Type: `integer`; Required: No; Default: `0`; Maximum: `10`\n- Function: How many times an item is tried again after a connection error, a timeout, or HTTP `5xx`, `429` or `408`. Other failures are not retried.\n- Note: The delay before each retry is 1s, 2s, 4s and so on, up to 30s. Every attempt has the whole `timeout`. Files missing at startup are retried too, which delays startup.",
     outbound:
       "- Type: `string`; Required: No; Default: None\n- Function: Reference a profile from `network.outbound.profiles` to control download resolver and proxy settings.\n- Note: If both `outbound` and `socks5` are set, `socks5` overrides the profile proxy while preserving the profile resolver.",
     socks5:
