@@ -310,5 +310,12 @@ export const pluginKinds: Record<string, string[]> = {
     "_true",
     "_false",
   ],
-  provider: ["domain_set", "geosite", "adguard_rule", "ip_set", "geoip"],
+  provider: [
+    "domain_set",
+    "geosite",
+    "hosts_set",
+    "adguard_rule",
+    "ip_set",
+    "geoip",
+  ],
 };

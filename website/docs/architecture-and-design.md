@@ -125,7 +125,7 @@ OxiDNS 有四类插件，分类代表生命周期和依赖语义，而不只是�
 | `server` | 接入协议并把请求交给 entry executor | `udp_server`、`tcp_server`、`quic_server`、`http_server` |
 | `executor` | 读取或修改上下文、产生响应、控制流程或执行副作用 | `sequence`、`forward`、`cache`、`fallback`、`ttl` |
 | `matcher` | 对请求、响应、客户端和运行状态做谓词判断 | `qname`、`client_ip`、`resp_ip`、`rcode`、`rate_limiter` |
-| `provider` | 加载并维护可复用规则数据 | `domain_set`、`ip_set`、`geoip`、`geosite`、`adguard_rule` |
+| `provider` | 加载并维护可复用规则数据 | `domain_set`、`ip_set`、`geoip`、`geosite`、`hosts_set`、`adguard_rule` |
 
 工厂通过 proc-macro 和 `inventory` 注册，核心 registry 不需要维护一个不断增长的手写类型分发表。每个工厂同时声明依赖，配置检查和运行时初始化因此使用同一套插件目录与依赖语义。
 

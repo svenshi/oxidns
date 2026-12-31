@@ -672,6 +672,11 @@ export const pluginFieldDocs = {
     selectors:
       "- 类型：`array`；必填：否；默认值：空数组\n- 作用：按 code 提取部分规则，也支持 `code@attribute` 语法按 attribute 进一步过滤。\n- 行为：\n  - 大小写不敏感精确匹配。\n  - 多个 selector 取并集。\n  - 未设置或空数组时，加载整个 dat 文件的全部规则并集。\n  - 例如 `category-games@cn` 表示只提取 `category-games` 中带 `cn` attribute 的规则。",
   },
+  hosts_set: {
+    files:
+      "- 类型：`array`；必填：是\n- 作用：指定 hosts 格式文件路径列表。\n- 文件要求：\n  - 每行格式为 `<IP> <hostname> [aliases...]`，`#` 之后的内容视为注释。\n  - 忽略 IP 部分。\n  - 忽略不含 `.` 的名称和本身就是 IP 的名称，例如 `localhost`、`0.0.0.0`。\n- 运行影响：\n  - 文件内容会在初始化或 `reload_provider` 时重新读取。\n  - 不以 IP 开头的行和无效主机名会汇总告警并跳过；若因此没有任何可用主机名，reload 保留上次非空快照。",
+    mode: "- 类型：`string`；必填：否；默认值：`exact`\n- 作用：选择主机名的匹配方式。\n- 可选值：\n  - `exact`：只匹配主机名本身。\n  - `suffix`：同时匹配其子域名。",
+  },
   adguard_rule: {
     rules:
       "- 类型：`array`；必填：否；默认值：空数组\n- 作用：提供内联 AdGuard Home DNS 规则子集。\n- 支持内容：基础域名规则、`@@`、`important`、`badfilter`、`denyallow`、请求侧 `dnstype`。",

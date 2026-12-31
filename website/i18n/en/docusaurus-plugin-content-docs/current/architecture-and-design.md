@@ -125,7 +125,7 @@ OxiDNS has four plugin categories. A category defines lifecycle and dependency s
 | `server` | Accept a protocol and pass requests to an entry executor | `udp_server`, `tcp_server`, `quic_server`, `http_server` |
 | `executor` | Read or mutate context, produce answers, control flow, or cause side effects | `sequence`, `forward`, `cache`, `fallback`, `ttl` |
 | `matcher` | Evaluate predicates over queries, responses, clients, and runtime state | `qname`, `client_ip`, `resp_ip`, `rcode`, `rate_limiter` |
-| `provider` | Load and maintain reusable rule data | `domain_set`, `ip_set`, `geoip`, `geosite`, `adguard_rule` |
+| `provider` | Load and maintain reusable rule data | `domain_set`, `ip_set`, `geoip`, `geosite`, `hosts_set`, `adguard_rule` |
 
 Factories register through proc-macros and `inventory`, so the central registry does not maintain an ever-growing handwritten type switch. Factories also declare dependencies, allowing configuration validation and runtime initialization to share one plugin catalog and dependency model.
 

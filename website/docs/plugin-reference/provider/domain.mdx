@@ -324,6 +324,75 @@ plugins:
 
 ---
 
+## `hosts_set`
+
+<PluginAvailability from="minimal" />
+
+### 作用
+
+读取标准 hosts 格式文件，并将其中的主机名编译成可复用域名规则集合。公共 hosts 拦截列表无需转换即可直接使用。
+
+如需根据 hosts 文件返回静态应答，请使用 [`hosts`](../executor/resolution.mdx#hosts) executor。
+
+### 配置示例
+
+```yaml
+- tag: block_hosts
+  type: hosts_set
+  args:
+    files:
+      - "/etc/oxidns/StevenBlack-hosts.txt"
+    mode: suffix
+```
+
+### 配置项
+
+#### `files`
+
+- 类型：`array`；必填：是
+- 作用：指定 hosts 格式文件路径列表。
+- 文件要求：
+  - 每行格式为 `<IP> <hostname> [aliases...]`，`#` 之后的内容视为注释。
+  - 忽略 IP 部分，IPv4 与 IPv6 均可。
+  - 忽略不含 `.` 的名称和本身就是 IP 的名称，例如 `localhost`、`broadcasthost`、`0.0.0.0`。
+- 运行影响：
+  - 文件内容会在初始化或 `reload_provider` 时重新读取。
+  - 不以 IP 开头的行和无效主机名会汇总告警并跳过。若 reload 后因此没有任何可用主机名，保留上一次非空快照并报告 reload 失败。主动清空文件仍然生效。
+
+#### `mode`
+
+- 类型：`string`；必填：否；默认值：`exact`
+- 作用：选择主机名的匹配方式。
+- 可选值：
+  - `exact`：只匹配主机名本身。
+  - `suffix`：同时匹配其子域名。
+
+### 组合示例
+
+拦截列表中的域名，但放行个别误伤的域名：
+
+```yaml
+plugins:
+  - tag: block_hosts
+    type: hosts_set
+    args:
+      files: ["/etc/oxidns/StevenBlack-hosts.txt"]
+      mode: suffix
+
+  - tag: allow
+    type: domain_set
+    args:
+      exps: ["domain:safe.example.com"]
+
+  - tag: main
+    type: sequence
+    args:
+      - matches: ["qname $block_hosts", "!qname $allow"]
+        exec: "black_hole 0.0.0.0 ::"
+```
+
+---
+
 ## `adguard_rule`
 
 <PluginAvailability from="standard" />

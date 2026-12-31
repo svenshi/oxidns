@@ -2953,6 +2953,31 @@ export const ruRUPluginDefined = {
         },
       },
     },
+    hosts_set: {
+      name: "Hosts Set",
+      description:
+        "Загружает набор правил доменных имён из стандартных файлов hosts",
+      fields: {
+        files: {
+          label: "Файлы hosts",
+          description: "Укажите файлы в стандартном формате hosts.",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        "files[]": {
+          label: "Введите значение",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        mode: {
+          label: "Режим совпадения",
+          description:
+            "Выберите, совпадает ли только само имя или также его поддомены.",
+          options: {
+            exact: "Точное совпадение",
+            suffix: "С поддоменами",
+          },
+        },
+      },
+    },
     adguard_rule: {
       name: "Правило AdGuard",
       description: "Предоставляет подмножество DNS-правил AdGuard Home",

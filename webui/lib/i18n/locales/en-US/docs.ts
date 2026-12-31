@@ -696,6 +696,11 @@ export const enUSDocs = {
     selectors:
       "- Type: `array`; Required: No; Default: empty array\n- Function: Extract some rules by code, and also support `code@attribute` syntax to further filter by attribute.\n- Behavior:\n  - Case-insensitive exact matches.\n  - Union of multiple selectors.\n  - When not set or empty array, loads the union of all rules for the entire dat file.\n  - For example, `category-games@cn` means to extract only the rules with `cn` attribute in `category-games`.",
   },
+  hosts_set: {
+    files:
+      "- Type: `array`; Required: Yes\n- Function: Specify the files in hosts format.\n- File requirements:\n  - Each line is `<IP> <hostname> [aliases...]`, and everything after `#` is a comment.\n  - The IP address is ignored.\n  - Names without a dot and names that are IP addresses are ignored, such as `localhost` and `0.0.0.0`.\n- Operational impact:\n  - The files are re-read during initialization or `reload_provider`.\n  - Lines that do not start with an IP address and invalid hostnames are skipped with summarized warnings; if that leaves no usable hostname, reload retains the previous non-empty snapshot.",
+    mode: "- Type: `string`; Required: No; Default: `exact`\n- Function: Choose what a hostname matches.\n- Values:\n  - `exact`: only the hostname itself.\n  - `suffix`: its subdomains as well.",
+  },
   adguard_rule: {
     rules:
       "- Type: `array`; Required: No; Default: empty array\n- Function: Provides a subset of inline AdGuard Home DNS rules.\n- Supported content: basic domain name rules, `@@`, `important`, `badfilter`, `denyallow`, request side `dnstype`.",

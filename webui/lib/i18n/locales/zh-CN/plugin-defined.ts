@@ -2712,6 +2712,29 @@ export const zhCNPluginDefined = {
         },
       },
     },
+    hosts_set: {
+      name: "Hosts Set",
+      description: "从标准 hosts 文件加载域名规则集合",
+      fields: {
+        files: {
+          label: "hosts 文件",
+          description: "指定标准 hosts 格式文件路径列表。",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        "files[]": {
+          label: "输入值",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        mode: {
+          label: "匹配方式",
+          description: "选择主机名的匹配方式：精确匹配或包含子域名。",
+          options: {
+            exact: "精确匹配",
+            suffix: "包含子域名",
+          },
+        },
+      },
+    },
     adguard_rule: {
       name: "AdGuard Rule",
       description: "提供 AdGuard Home DNS 规则子集",

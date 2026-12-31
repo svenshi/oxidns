@@ -117,6 +117,33 @@ export const providerPluginDefinitions: PluginKindDefinition[] = [
     ],
   },
   {
+    kind: "hosts_set",
+    type: "provider",
+    name: "Hosts Set",
+    description: "从标准 hosts 文件加载域名规则集合",
+    icon: "List",
+    configSchema: [
+      stringArrayField(
+        "files",
+        "hosts 文件",
+        "/etc/oxidns/hosts.txt",
+        true,
+        "指定标准 hosts 格式文件路径列表。",
+      ),
+      {
+        key: "mode",
+        description: "选择主机名的匹配方式：精确匹配或包含子域名。",
+        label: "匹配方式",
+        type: "select",
+        default: "exact",
+        options: [
+          { label: "精确匹配", value: "exact" },
+          { label: "包含子域名", value: "suffix" },
+        ],
+      },
+    ],
+  },
+  {
     kind: "adguard_rule",
     type: "provider",
     name: "AdGuard Rule",

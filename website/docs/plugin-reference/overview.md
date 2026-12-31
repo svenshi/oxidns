@@ -209,6 +209,7 @@ server -> sequence
 | [`domain_set`](provider/domain.mdx#domain_set) | 高性能域名规则集合，可被 `qname`、`cname` 等插件引用。 | <PluginAvailability from="minimal" compact /> |
 | [`dynamic_domain_set`](provider/domain.mdx#dynamic_domain_set) | 可写的本地域名规则文件，支持热快照匹配、API 管理和自动学习写入。 | <PluginAvailability from="standard" compact /> |
 | [`geosite`](provider/domain.mdx#geosite) | 从 v2ray-rules-dat 的 `geosite.dat` 中提取一个或多个 code，并编译成可复用域名规则集合。 | <PluginAvailability from="standard" compact /> |
+| [`hosts_set`](provider/domain.mdx#hosts_set) | 读取标准 hosts 格式文件，并将主机名编译成可复用域名规则集合。 | <PluginAvailability from="minimal" compact /> |
 | [`adguard_rule`](provider/domain.mdx#adguard_rule) | 提供 AdGuard Home DNS 规则子集的可复用 provider。 | <PluginAvailability from="standard" compact /> |
 | [`ip_set`](provider/ip.mdx#ip_set) | IP / CIDR 规则集合，可被 `client_ip`、`resp_ip`、`ptr_ip` 等 matcher 引用。 | <PluginAvailability from="minimal" compact /> |
 | [`geoip`](provider/ip.mdx#geoip) | 从 v2ray-rules-dat 的 `geoip.dat` 中提取一个或多个 code，并编译成可复用 IP / CIDR 集合。 | <PluginAvailability from="standard" compact /> |

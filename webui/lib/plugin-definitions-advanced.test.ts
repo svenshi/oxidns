@@ -191,7 +191,7 @@ function collectRequiredAdvancedPaths(
 
 describe("plugin advanced field classification", () => {
   it("covers the complete plugin registry with the reviewed field paths", () => {
-    expect(pluginKindDefinitions).toHaveLength(69);
+    expect(pluginKindDefinitions).toHaveLength(70);
 
     const actual = Object.fromEntries(
       pluginKindDefinitions

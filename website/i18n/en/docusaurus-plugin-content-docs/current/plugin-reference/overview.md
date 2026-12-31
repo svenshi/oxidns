@@ -209,6 +209,7 @@ See [Provider Plugins](provider.mdx) for full field reference.
 | [`domain_set`](provider/domain.mdx#domain_set) | High-performance domain rule set, referenced by `qname`, `cname`, and similar plugins. | <PluginAvailability from="minimal" compact /> |
 | [`dynamic_domain_set`](provider/domain.mdx#dynamic_domain_set) | Writable local domain rule file with hot-snapshot matching, API management, and learned appends. | <PluginAvailability from="standard" compact /> |
 | [`geosite`](provider/domain.mdx#geosite) | Loads one or more codes from the v2ray-rules-dat `geosite.dat` into a reusable domain rule set. | <PluginAvailability from="standard" compact /> |
+| [`hosts_set`](provider/domain.mdx#hosts_set) | Reads files in standard hosts format into a reusable domain rule set. | <PluginAvailability from="minimal" compact /> |
 | [`adguard_rule`](provider/domain.mdx#adguard_rule) | Provides a reusable subset of AdGuard Home DNS rule evaluation as a provider. | <PluginAvailability from="standard" compact /> |
 | [`ip_set`](provider/ip.mdx#ip_set) | IP / CIDR rule set, referenced by `client_ip`, `resp_ip`, `ptr_ip`, and similar matchers. | <PluginAvailability from="minimal" compact /> |
 | [`geoip`](provider/ip.mdx#geoip) | Loads one or more codes from the v2ray-rules-dat `geoip.dat` into a reusable IP / CIDR set. | <PluginAvailability from="standard" compact /> |

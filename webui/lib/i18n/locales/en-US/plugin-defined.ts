@@ -2938,6 +2938,30 @@ export const enUSPluginDefined = {
         },
       },
     },
+    hosts_set: {
+      name: "Hosts Set",
+      description: "Load a domain rule set from standard hosts files",
+      fields: {
+        files: {
+          label: "Hosts files",
+          description: "Specify the files in standard hosts format.",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        "files[]": {
+          label: "Enter value",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        mode: {
+          label: "Match mode",
+          description:
+            "Choose whether a hostname matches only itself or its subdomains as well.",
+          options: {
+            exact: "Exact",
+            suffix: "With subdomains",
+          },
+        },
+      },
+    },
     adguard_rule: {
       name: "AdGuard Rule",
       description: "Provides a subset of AdGuard Home DNS rules",

@@ -319,6 +319,75 @@ Combine geosite data with local rules behind one reusable entrypoint:
 
 ---
 
+## `hosts_set`
+
+<PluginAvailability from="minimal" />
+
+### Purpose
+
+Reads files in standard hosts format and compiles their hostnames into a reusable domain rule set. Public hosts blocklists can be used as they are, with no conversion.
+
+To return static answers from a hosts file, use the [`hosts`](../executor/resolution.mdx#hosts) executor.
+
+### Configuration Example
+
+```yaml
+- tag: block_hosts
+  type: hosts_set
+  args:
+    files:
+      - "/etc/oxidns/StevenBlack-hosts.txt"
+    mode: suffix
+```
+
+### Options
+
+#### `files`
+
+- Type: `array`; Required: yes
+- Purpose: Specifies the files in hosts format.
+- File requirements:
+  - Each line is `<IP> <hostname> [aliases...]`, and everything after `#` is a comment.
+  - The IP address, IPv4 or IPv6, is ignored.
+  - Names without a dot and names that are IP addresses are ignored, such as `localhost`, `broadcasthost`, and `0.0.0.0`.
+- Runtime impact:
+  - File contents are re-read during initialization or `reload_provider`.
+  - Lines that do not start with an IP address and invalid hostnames are skipped with summarized warnings. If that leaves a reload with no usable hostname, a previous non-empty snapshot is retained and reload reports failure. An intentionally empty file can still clear the snapshot.
+
+#### `mode`
+
+- Type: `string`; Required: no; Default: `exact`
+- Purpose: Chooses what a hostname matches.
+- Values:
+  - `exact`: only the hostname itself.
+  - `suffix`: its subdomains as well.
+
+### Composition Example
+
+Block the domains of a list, except a few that it should not contain:
+
+```yaml
+plugins:
+  - tag: block_hosts
+    type: hosts_set
+    args:
+      files: ["/etc/oxidns/StevenBlack-hosts.txt"]
+      mode: suffix
+
+  - tag: allow
+    type: domain_set
+    args:
+      exps: ["domain:safe.example.com"]
+
+  - tag: main
+    type: sequence
+    args:
+      - matches: ["qname $block_hosts", "!qname $allow"]
+        exec: "black_hole 0.0.0.0 ::"
+```
+
+---
+
 ## `adguard_rule`
 
 <PluginAvailability from="standard" />

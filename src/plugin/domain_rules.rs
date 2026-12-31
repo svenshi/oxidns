@@ -191,6 +191,18 @@ impl DomainRuleDiagnostics {
         source: impl Display + Copy,
     ) -> bool {
         let (kind, value) = split_domain_rule_expression(raw);
+        self.add_rule(matcher, kind, value, raw, source)
+    }
+
+    /// Add one rule of a known kind; `raw` is what a diagnostic quotes.
+    pub(crate) fn add_rule(
+        &mut self,
+        matcher: &mut DomainRuleMatcher,
+        kind: DomainRuleKind,
+        value: &str,
+        raw: &str,
+        source: impl Display + Copy,
+    ) -> bool {
         let result = validate_domain_rule(kind, value).and_then(|warning| {
             matcher.add_rule(kind, value, "").map_err(|error| {
                 let reason = if kind == DomainRuleKind::Regexp {
