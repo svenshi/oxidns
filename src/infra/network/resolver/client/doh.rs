@@ -167,10 +167,12 @@ pub(super) fn doh_request_uri(config: &NameserverConfig) -> String {
         config.path.as_str()
     };
     let host = doh_uri_host(config.host.as_str());
+    // The configured URL may have a query of its own, such as an access token
+    let separator = if path.contains('?') { '&' } else { '?' };
     let mut uri = if config.port != NameserverProtocol::DoH.default_port() {
-        format!("https://{}:{}{}?dns=", host, config.port, path)
+        format!("https://{}:{}{}{separator}dns=", host, config.port, path)
     } else {
-        format!("https://{}{}?dns=", host, path)
+        format!("https://{}{}{separator}dns=", host, path)
     };
     uri.reserve(512);
     uri
@@ -248,6 +250,21 @@ mod tests {
         let uri = doh_request_uri(&config);
 
         assert!(uri.starts_with("https://[2001:4860:4860::8888]/dns-query?dns="));
+    }
+
+    #[test]
+    fn test_doh_request_uri_keeps_the_query_of_the_url() {
+        let config = NameserverConfig::new(
+            "https://192.0.2.53/dns-query?token=a%20b",
+            None,
+            Duration::from_secs(5),
+            None,
+        )
+        .expect("DoH nameserver should parse");
+
+        let uri = doh_request_uri(&config);
+
+        assert_eq!(uri, "https://192.0.2.53/dns-query?token=a%20b&dns=");
     }
 
     #[test]

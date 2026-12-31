@@ -631,7 +631,7 @@ fn detect_connection_type(
         connection_type,
         host,
         url.port(),
-        url.path().to_string(),
+        url[url::Position::BeforePath..url::Position::AfterQuery].to_string(),
         helper_flags,
     ))
 }

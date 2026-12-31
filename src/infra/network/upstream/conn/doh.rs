@@ -123,7 +123,7 @@ pub fn append_response_chunk(
 /// Build DoH request URI template from connection info
 ///
 /// Constructs the full HTTPS URI for DoH requests, handling non-standard ports.
-/// The returned URI ends with "?dns=" ready for base64url-encoded query to be
+/// The returned URI ends with "dns=" ready for base64url-encoded query to be
 /// appended.
 ///
 /// # Arguments
@@ -136,6 +136,7 @@ pub fn append_response_chunk(
 /// # Examples
 /// - Standard port: `https://dns.example.com/dns-query?dns=`
 /// - Custom port: `https://dns.example.com:8443/dns-query?dns=`
+/// - Query in the URL: `https://dns.example.com/dns-query?token=abc&dns=`
 ///
 /// # Performance
 /// Pre-reserves 512 bytes to accommodate the base64-encoded DNS query without
@@ -143,16 +144,22 @@ pub fn append_response_chunk(
 #[cfg(feature = "_http-client")]
 #[allow(dead_code)]
 pub fn build_doh_request_uri(connection_info: &ConnectionInfo) -> String {
+    // The configured URL may have a query of its own, such as an access token
+    let separator = if connection_info.path.contains('?') {
+        '&'
+    } else {
+        '?'
+    };
     let mut uri = if connection_info.port != ConnectionType::DoH.default_port() {
         // Include port in URI for non-standard ports
         format!(
-            "https://{}:{}{}?dns=",
+            "https://{}:{}{}{separator}dns=",
             connection_info.server_name, connection_info.port, connection_info.path
         )
     } else {
         // Omit port 443 (standard HTTPS port) from URI
         format!(
-            "https://{}{}?dns=",
+            "https://{}{}{separator}dns=",
             connection_info.server_name, connection_info.path
         )
     };
@@ -250,5 +257,19 @@ mod tests {
         let uri = build_doh_request_uri(&connection_info);
 
         assert_eq!(uri, "https://dns.example.test:8443/dns-query?dns=");
+    }
+
+    #[test]
+    fn test_build_doh_request_uri_keeps_the_query_of_the_url() {
+        let connection_info =
+            ConnectionInfo::with_addr("https://dns.example.test/dns-query?token=a%20b&id=1")
+                .expect("connection info should parse");
+
+        let uri = build_doh_request_uri(&connection_info);
+
+        assert_eq!(
+            uri,
+            "https://dns.example.test/dns-query?token=a%20b&id=1&dns="
+        );
     }
 }
