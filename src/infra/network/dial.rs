@@ -99,7 +99,12 @@ impl DialTarget {
         feature = "_dns-client-doh3"
     ))]
     fn server_name(&self) -> &str {
-        self.host.as_str()
+        // An IPv6 host taken from a URL keeps its brackets, which a TLS name
+        // can't have.
+        self.host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(&self.host)
     }
 }
 
@@ -520,4 +525,23 @@ pub(crate) async fn connect_tcp(options: TcpDialOptions) -> Result<TcpStream> {
     let socket_addr = options.target.socket_addr()?;
     let socket = create_tcp_socket(socket_addr, &options.socket)?;
     connect_tcp_socket(socket, socket_addr).await
+}
+
+#[cfg(all(test, feature = "_tls-client"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_name_is_valid_for_tls() {
+        for (host, name) in [
+            ("[2606:4700:4700::1111]", "2606:4700:4700::1111"),
+            ("1.1.1.1", "1.1.1.1"),
+            ("dns.example.test", "dns.example.test"),
+        ] {
+            let target = DialTarget::new(None, host.to_string(), 853);
+            assert_eq!(target.server_name(), name);
+            assert!(ServerName::try_from(target.server_name().to_string()).is_ok());
+            assert_eq!(target.host(), host);
+        }
+    }
 }
