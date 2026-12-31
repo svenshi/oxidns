@@ -308,6 +308,7 @@ impl RuleIndexBuilder {
         if !self.regex_patterns.is_empty() {
             self.index.regex_matcher = Some(
                 RegexSetBuilder::new(&self.regex_patterns)
+                    .case_insensitive(true)
                     .build()
                     .map_err(|e| {
                         DnsError::plugin(format!("failed to build redirect regex matcher: {}", e))
@@ -420,6 +421,17 @@ mod tests {
             index.match_target(&targets, "file.test").unwrap().to_fqdn(),
             "file-target.example."
         );
+    }
+
+    #[test]
+    fn regexp_rules_ignore_case() {
+        let cfg = RedirectConfig {
+            rules: vec!["regexp:^WWW\\.Example\\.com$ target.example".to_string()],
+            files: vec![],
+        };
+        let (targets, index) = build_rules(&cfg).expect("regexp should build");
+
+        assert!(index.match_target(&targets, "www.example.com").is_some());
     }
 
     fn make_context(name: &str) -> DnsContext {
