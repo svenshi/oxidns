@@ -169,7 +169,9 @@ fn parse_nameserver_endpoint(addr: &str) -> Result<ParsedNameserverEndpoint> {
     };
     let port = url.port().unwrap_or_else(|| protocol.default_port());
     let path = match protocol {
-        NameserverProtocol::DoH | NameserverProtocol::DoH3 => url.path().to_string(),
+        NameserverProtocol::DoH | NameserverProtocol::DoH3 => {
+            url[url::Position::BeforePath..url::Position::AfterQuery].to_string()
+        }
         _ => String::new(),
     };
     Ok(ParsedNameserverEndpoint {
