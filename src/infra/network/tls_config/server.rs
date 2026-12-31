@@ -16,7 +16,7 @@ use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use tracing::info;
 
-use super::install_default_provider;
+use super::crypto_provider;
 use crate::infra::error::DnsError;
 
 /// Load TLS certificates and private key from files
@@ -38,7 +38,7 @@ pub fn load_tls_config(
     match (cert, key) {
         (Some(cert), Some(key)) => {
             info!("Loading TLS configuration: cert={}, key={}", cert, key);
-            Some(load_tls_config_from_path(cert, key))
+            Some(load_tls_config_from_path(cert, key, None, false))
         }
         (Some(_), None) => Some(Err(DnsError::plugin(" cert specified but key is missing"))),
         (None, Some(_)) => Some(Err(DnsError::plugin("key specified but cert is missing"))),
@@ -56,37 +56,7 @@ pub fn load_server_tls_config(
 ) -> crate::infra::error::Result<Option<ServerConfig>> {
     match (cert, key) {
         (Some(cert), Some(key)) => {
-            let certs = load_certificates(cert)?;
-            let private_key = load_private_key(key)?;
-            let builder = ServerConfig::builder();
-            let config = if require_client_cert {
-                let ca_path = client_ca.ok_or_else(|| {
-                    DnsError::plugin(
-                        "api.http.ssl.require_client_cert requires api.http.ssl.client_ca",
-                    )
-                })?;
-                let roots = Arc::new(load_root_store(ca_path)?);
-                let verifier = WebPkiClientVerifier::builder(roots).build().map_err(|e| {
-                    DnsError::plugin(format!(
-                        "Failed to build client certificate verifier: {}",
-                        e
-                    ))
-                })?;
-                builder
-                    .with_client_cert_verifier(verifier)
-                    .with_single_cert(certs, private_key)
-                    .map_err(|e| {
-                        DnsError::plugin(format!("Failed to build TLS configuration: {}", e))
-                    })?
-            } else {
-                builder
-                    .with_no_client_auth()
-                    .with_single_cert(certs, private_key)
-                    .map_err(|e| {
-                        DnsError::plugin(format!("Failed to build TLS configuration: {}", e))
-                    })?
-            };
-            Ok(Some(config))
+            load_tls_config_from_path(cert, key, client_ca, require_client_cert).map(Some)
         }
         (Some(_), None) | (None, Some(_)) => Err(DnsError::plugin(
             "api.http.ssl.cert and api.http.ssl.key must be configured together",
@@ -98,17 +68,34 @@ pub fn load_server_tls_config(
 fn load_tls_config_from_path(
     cert_path: &str,
     key_path: &str,
+    client_ca: Option<&str>,
+    require_client_cert: bool,
 ) -> crate::infra::error::Result<ServerConfig> {
-    install_default_provider();
     let certs = load_certificates(cert_path)?;
     let private_key = load_private_key(key_path)?;
-
-    // Build TLS server configuration
-    let config = ServerConfig::builder()
-        .with_no_client_auth()
+    let provider = crypto_provider();
+    let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|error| DnsError::plugin(format!("Failed to build TLS configuration: {error}")))?;
+    let builder = if require_client_cert {
+        let ca_path = client_ca.ok_or_else(|| {
+            DnsError::plugin("api.http.ssl.require_client_cert requires api.http.ssl.client_ca")
+        })?;
+        let roots = Arc::new(load_root_store(ca_path)?);
+        let verifier = WebPkiClientVerifier::builder_with_provider(roots, provider)
+            .build()
+            .map_err(|error| {
+                DnsError::plugin(format!(
+                    "Failed to build client certificate verifier: {error}"
+                ))
+            })?;
+        builder.with_client_cert_verifier(verifier)
+    } else {
+        builder.with_no_client_auth()
+    };
+    builder
         .with_single_cert(certs, private_key)
-        .map_err(|e| DnsError::plugin(format!("Failed to build TLS configuration: {}", e)))?;
-    Ok(config)
+        .map_err(|error| DnsError::plugin(format!("Failed to build TLS configuration: {error}")))
 }
 
 fn load_certificates(cert_path: &str) -> crate::infra::error::Result<Vec<CertificateDer<'static>>> {

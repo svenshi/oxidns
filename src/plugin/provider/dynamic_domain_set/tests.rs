@@ -57,14 +57,15 @@ fn test_config_with_flush(
 
 #[test]
 fn canonicalize_rule_normalizes_plain_full_domain() {
-    let rule = canonicalize_rule(" WWW.Example.COM. ", DynamicDomainRuleKind::Full, "test")
+    let (rule, warning) = canonicalize_rule(" WWW.Example.COM. ", DynamicDomainRuleKind::Full)
         .expect("rule should canonicalize");
     assert_eq!(rule, "full:www.example.com");
+    assert!(warning.is_none());
 }
 
 #[test]
 fn canonicalize_rule_rejects_invalid_regexp() {
-    let err = canonicalize_rule("regexp:[bad", DynamicDomainRuleKind::Full, "test")
+    let err = canonicalize_rule("regexp:[bad", DynamicDomainRuleKind::Full)
         .expect_err("invalid regexp should be rejected before staging");
     assert!(err.to_string().contains("invalid regexp expression"));
 }
@@ -75,13 +76,18 @@ fn read_file_ignores_empty_comments_and_deduplicates() {
     let path = dir.path().join("rules.txt");
     fs::write(
         &path,
-        "\n# comment\nExample.COM\nfull:WWW.Example.COM.\nexample.com\n",
+        "\n# comment\nExample.COM\nfull:WWW.Example.COM.\nexample.com\nregexp:[bad\ndomain:bad..example\ndomain:example.com # note\nfull:hash#tag.example\n",
     )
     .expect("write rules");
-    let rules = read_rule_file(&path).expect("rules should load");
+    let (rules, skipped) = read_rule_file(&path, "test").expect("rules should load");
+    assert_eq!(skipped, 3);
     assert_eq!(
         rules.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
-        vec!["domain:example.com", "full:www.example.com"]
+        vec![
+            "domain:example.com",
+            "full:www.example.com",
+            "full:hash#tag.example"
+        ]
     );
 }
 
@@ -91,7 +97,7 @@ async fn dynamic_domain_set_appends_and_matches() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("learned.txt");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_append".to_string(),
         test_config(path.clone()),
     ));
     backend.start().await.expect("backend should start");
@@ -120,7 +126,7 @@ async fn dynamic_domain_set_append_preserves_unterminated_tail_rule() {
     let path = dir.path().join("learned.txt");
     fs::write(&path, "full:one.example").expect("write unterminated rule");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_unterminated".to_string(),
         test_config(path.clone()),
     ));
     backend.start().await.expect("backend should start");
@@ -139,8 +145,9 @@ async fn dynamic_domain_set_append_preserves_unterminated_tail_rule() {
         "full:one.example\nfull:two.example\n"
     );
     assert_eq!(
-        read_rule_file(&path)
+        read_rule_file(&path, "test")
             .expect("reload parser should see separate rules")
+            .0
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
@@ -157,13 +164,59 @@ async fn dynamic_domain_set_append_preserves_unterminated_tail_rule() {
 }
 
 #[tokio::test]
+async fn dynamic_domain_set_invalid_file_and_bootstrap_rules_do_not_block_startup() {
+    AppClock::start();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("learned.txt");
+    let mut config = test_config(path.clone());
+    config.bootstrap_rules = vec![
+        "regexp:[bad".into(),
+        "domain:bad..example".into(),
+        "full:stable.example".into(),
+    ];
+    let backend = Arc::new(DynamicDomainSetBackend::new(
+        "bootstrap".to_string(),
+        config,
+    ));
+    backend
+        .start()
+        .await
+        .expect("valid bootstrap subset should load");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "full:stable.example\n");
+    assert!(backend.contains_name(&test_name("stable.example")));
+    fs::write(&path, "domain:.bad\nregexp:[\n").unwrap();
+    assert!(backend.reload_sync().await.is_err());
+    assert!(backend.contains_name(&test_name("stable.example")));
+    fs::write(&path, "domain:next.example\nfull:bad..example\n").unwrap();
+    backend.reload_sync().await.expect("valid reload subset");
+    assert!(backend.contains_name(&test_name("next.example")));
+    assert!(!backend.contains_name(&test_name("stable.example")));
+    fs::write(&path, "# intentionally empty\n").unwrap();
+    backend.reload_sync().await.unwrap();
+    assert!(!backend.contains_name(&test_name("next.example")));
+    backend.shutdown().await.unwrap();
+
+    fs::write(&path, "domain:bad..example\nregexp:[\n").unwrap();
+    let empty = Arc::new(DynamicDomainSetBackend::new(
+        "dynamic_test_empty".to_string(),
+        test_config(path),
+    ));
+    empty
+        .start()
+        .await
+        .expect("all invalid file must still allow startup");
+    assert!(!empty.contains_name(&test_name("bad.example")));
+    empty.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn dynamic_domain_set_invalid_regexp_append_does_not_poison_file() {
     AppClock::start();
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("learned.txt");
     fs::write(&path, "full:stable.example\n").expect("write initial");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_invalid_append".to_string(),
         test_config(path.clone()),
     ));
     backend.start().await.expect("backend should start");
@@ -196,7 +249,7 @@ async fn dynamic_domain_set_async_append_is_ordered_before_clear() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("learned.txt");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_async_order".to_string(),
         test_config_with_flush(path.clone(), 64, 60_000),
     ));
     backend.start().await.expect("backend should start");
@@ -224,7 +277,7 @@ async fn dynamic_domain_set_sync_append_flushes_without_batch_or_tick() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("learned.txt");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_sync_flush".to_string(),
         test_config_with_flush(path.clone(), 64, 60_000),
     ));
     backend.start().await.expect("backend should start");
@@ -259,7 +312,7 @@ async fn dynamic_domain_set_remove_clear_and_reload() {
     let path = dir.path().join("learned.txt");
     fs::write(&path, "full:one.example\n").expect("write initial");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_reload".to_string(),
         test_config(path.clone()),
     ));
     backend.start().await.expect("backend should start");
@@ -291,7 +344,7 @@ async fn dynamic_domain_set_remove_failure_keeps_state_and_snapshot() {
     let path = dir.path().join("learned.txt");
     fs::write(&path, "full:one.example\nfull:two.example\n").expect("write initial");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_remove_failure".to_string(),
         test_config(path.clone()),
     ));
     backend.start().await.expect("backend should start");
@@ -325,7 +378,7 @@ async fn dynamic_domain_set_clear_failure_keeps_state_and_snapshot() {
     let path = dir.path().join("learned.txt");
     fs::write(&path, "full:one.example\n").expect("write initial");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_clear_failure".to_string(),
         test_config(path.clone()),
     ));
     backend.start().await.expect("backend should start");
@@ -351,7 +404,7 @@ async fn dynamic_domain_set_rule_api_adds_removes_and_clears() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("learned.txt");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_api".to_string(),
         test_config(path.clone()),
     ));
     backend.start().await.expect("backend should start");
@@ -359,6 +412,25 @@ async fn dynamic_domain_set_rule_api_adds_removes_and_clears() {
     let add = RulesAddHandler {
         backend: backend.clone(),
     };
+    for invalid_body in [
+        br#"{"rules":["full:valid.example","domain:bad..example"]}"#.as_slice(),
+        br#"{"rules":["regexp:[bad"]}"#.as_slice(),
+        br#"{"rules":["regexp:one\ntwo"]}"#.as_slice(),
+        br#"{"rules":["domain:example.com # note"]}"#.as_slice(),
+    ] {
+        let response = add
+            .handle(
+                http::Request::builder()
+                    .method(Method::POST)
+                    .uri("/rules")
+                    .body(Bytes::copy_from_slice(invalid_body))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), http::StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "");
+    assert!(!backend.contains_name(&test_name("valid.example")));
     let response = add
         .handle(
             http::Request::builder()
@@ -429,12 +501,12 @@ fn contains_question_uses_name_matching() {
         .expect("rule");
     matcher.finalize().expect("finalize");
     let backend = Arc::new(DynamicDomainSetBackend::new(
-        "learned".to_string(),
+        "dynamic_test_question".to_string(),
         test_config(PathBuf::from("unused")),
     ));
     backend.store_snapshot_for_test(DynamicDomainSetSnapshot { matcher });
     let provider = DynamicDomainSet {
-        tag: "learned".to_string(),
+        tag: "dynamic_test_question".to_string(),
         backend,
     };
     assert!(provider.contains_question(&test_question("www.example.com.")));

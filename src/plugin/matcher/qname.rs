@@ -18,9 +18,9 @@ use crate::infra::error::Result as DnsResult;
 use crate::plugin::dependency::DependencySpec;
 use crate::plugin::matcher::Matcher;
 use crate::plugin::matcher::rules::{
-    ensure_domain_capable_providers, parse_domain_rules_and_set_tags, parse_quick_setup_rules,
-    parse_rules_from_value, provider_dependency_specs, provider_tags_from_rules,
-    resolve_provider_tags, validate_non_empty_domain_rules_or_set_tags,
+    DomainRuleInputs, ensure_domain_capable_providers, parse_domain_quick_setup_rules,
+    parse_domain_rules_and_set_tags, parse_domain_rules_from_value, provider_dependency_specs,
+    provider_tags_from_rules, resolve_provider_tags,
 };
 use crate::plugin::{Plugin, PluginFactory, UninitializedPlugin};
 use crate::plugin_factory;
@@ -31,18 +31,18 @@ pub struct QnameFactory {}
 
 impl PluginFactory for QnameFactory {
     fn get_dependency_specs(&self, plugin_config: &PluginConfig) -> Vec<DependencySpec> {
-        let Ok(rules) = parse_rules_from_value(plugin_config.args.clone()) else {
+        let Ok(input) = parse_domain_rules_from_value(plugin_config.args.clone()) else {
             return vec![];
         };
-        let domain_set_tags = provider_tags_from_rules(&rules);
+        let domain_set_tags = provider_tags_from_rules(&input.rules);
         provider_dependency_specs("args.domain_set_tags", domain_set_tags)
     }
 
     fn get_quick_setup_dependency_specs(&self, param: Option<&str>) -> Vec<DependencySpec> {
-        let Ok(rules) = parse_quick_setup_rules(param.map(str::to_owned)) else {
+        let Ok(input) = parse_domain_quick_setup_rules(param.map(str::to_owned)) else {
             return vec![];
         };
-        let domain_set_tags = provider_tags_from_rules(&rules);
+        let domain_set_tags = provider_tags_from_rules(&input.rules);
         provider_dependency_specs("domain_set_tags", domain_set_tags)
     }
 
@@ -51,19 +51,18 @@ impl PluginFactory for QnameFactory {
         plugin_config: &PluginConfig,
         _init_context: &crate::plugin::PluginInitContext<'_>,
     ) -> DnsResult<UninitializedPlugin> {
-        let rules = parse_rules_from_value(plugin_config.args.clone())?;
+        let rules = parse_domain_rules_from_value(plugin_config.args.clone())?;
         build_qname_matcher(plugin_config.tag.clone(), rules)
     }
 
     fn quick_setup(&self, tag: &str, param: Option<String>) -> DnsResult<UninitializedPlugin> {
-        let rules = parse_quick_setup_rules(param)?;
+        let rules = parse_domain_quick_setup_rules(param)?;
         build_qname_matcher(tag.to_string(), rules)
     }
 }
 
-fn build_qname_matcher(tag: String, rules: Vec<String>) -> DnsResult<UninitializedPlugin> {
-    let (domains, domain_set_tags) = parse_domain_rules_and_set_tags(rules, "qname")?;
-    validate_non_empty_domain_rules_or_set_tags("qname", &domains, &domain_set_tags, "domain_set")?;
+fn build_qname_matcher(tag: String, rules: DomainRuleInputs) -> DnsResult<UninitializedPlugin> {
+    let (domains, domain_set_tags) = parse_domain_rules_and_set_tags(rules, "qname", &tag)?;
 
     Ok(UninitializedPlugin::Matcher(Box::new(QnameMatcher {
         tag,
@@ -185,7 +184,7 @@ mod tests {
 
     #[test]
     fn test_build_qname_matcher_rejects_empty_rule_and_set_tag() {
-        let result = build_qname_matcher("qname".to_string(), vec![]);
+        let result = build_qname_matcher("qname".to_string(), DomainRuleInputs::default());
         assert!(result.is_err());
     }
 

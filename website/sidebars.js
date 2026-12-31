@@ -104,7 +104,7 @@ const sidebars = {
         title: '部署与运维',
         description: '了解 WebUI 管理、运行维护与安全部署。',
       },
-      items: ['webui', 'operations', 'security'],
+      items: ['webui', 'operations', 'performance', 'security'],
     },
     {
       type: 'category',

@@ -144,7 +144,10 @@ fn normalize_working_dir(path: &Path) -> Result<PathBuf> {
             err
         ))
     })?;
-    path.canonicalize().map_err(|err| {
+    // The result becomes the `-d` of the service. On Windows
+    // `Path::canonicalize` returns `\\?\C:\...`, which `start` can't use, see
+    // `apply_working_dir_override`.
+    dunce::canonicalize(path).map_err(|err| {
         DnsError::runtime(format!(
             "Failed to canonicalize working directory {}: {}",
             path.display(),
@@ -159,7 +162,7 @@ fn normalize_config_path(path: &Path, working_dir: &Path) -> Result<PathBuf> {
     } else {
         working_dir.join(path)
     };
-    candidate.canonicalize().map_err(|err| {
+    dunce::canonicalize(&candidate).map_err(|err| {
         DnsError::runtime(format!(
             "Failed to canonicalize config path {}: {}",
             candidate.display(),
@@ -176,6 +179,20 @@ mod tests {
     fn normalize_working_dir_rejects_relative_paths() {
         let err = normalize_working_dir(Path::new("relative/path")).expect_err("should fail");
         assert!(err.to_string().contains("must be absolute"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalized_paths_have_no_verbatim_prefix() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        std::fs::write(temp.path().join("config.yaml"), "").expect("write config");
+        let verbatim = temp.path().canonicalize().expect("canonicalize");
+        assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+
+        let working_dir = normalize_working_dir(&verbatim).expect("working dir");
+        assert!(!working_dir.to_string_lossy().starts_with(r"\\?\"));
+        let config = normalize_config_path(Path::new("config.yaml"), &working_dir).expect("config");
+        assert_eq!(config, working_dir.join("config.yaml"));
     }
 
     #[test]

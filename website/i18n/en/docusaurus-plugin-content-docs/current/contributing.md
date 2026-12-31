@@ -6,6 +6,8 @@ OxiDNS welcomes real deployment feedback, documentation improvements, bug fixes,
 
 ## Choose the Right Channel
 
+You'll find all publicly shared OxiDNS configuration templates in [GitHub Discussions](https://github.com/svenshi/oxidns/discussions). Share your own template and tell others when to use it. You can also help the community grow by sharing your experience, asking questions, or discussing any OxiDNS topic.
+
 | Need | Channel |
 | --- | --- |
 | Usage questions, configuration, design discussion | [GitHub Discussions](https://github.com/svenshi/oxidns/discussions) or [Telegram @OXIDNS](https://t.me/oxidns) |

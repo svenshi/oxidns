@@ -67,6 +67,25 @@ export const serverPluginDefinitions: PluginKindDefinition[] = [
         example: "0.0.0.0:53",
         required: true,
       },
+      {
+        key: "workers",
+        description:
+          "指定并发 SO_REUSEPORT UDP 接收循环数；省略时 Linux 默认按 CPU 核心数自动设为 1~8，其他平台或随机端口 :0 默认为 1。",
+        label: "并发 Worker 数",
+        type: "number",
+        example: "4",
+        advanced: true,
+      },
+      {
+        key: "socket_buffer_size",
+        description:
+          "每个 worker socket 的收发缓冲区大小，如 128kb、256KiB、1mb；默认 128 KiB，最大 4 MiB，通常无需配置。",
+        label: "Socket 缓冲区大小",
+        type: "text",
+        default: "128kb",
+        example: "256kb",
+        advanced: true,
+      },
     ],
   },
   {

@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useAppStore } from "@/lib/store";
 import type { ConfigField, ConfigFieldChild } from "@/lib/plugin-definitions";
+import { RULE_LIST_TOKEN } from "@/lib/plugin-definitions/shared";
 import { getVisiblePluginConfigFields } from "@/lib/plugin-config-visibility";
 import type { PluginInstance, PluginType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -463,6 +464,17 @@ function mergeKnownFieldValue(
   base: unknown,
   serialized: unknown,
 ): unknown {
+  if (field.delimitedRuleList && Array.isArray(serialized)) {
+    const original = normalizeRuleListEntries(base);
+    const edited = normalizeRuleListEntries(serialized);
+    if (
+      original.length === edited.length &&
+      original.every((entry, index) => entry === edited[index])
+    ) {
+      return base;
+    }
+  }
+
   if (
     field.type === "object" &&
     field.fields &&
@@ -2716,7 +2728,11 @@ function normalizeArrayFieldValue(
   }
 
   if (field.item) {
-    return normalizeSchemaArrayValue(value, field.item);
+    const item = field.item;
+    const entries = field.delimitedRuleList
+      ? normalizeRuleListEntries(value)
+      : normalizeArrayInputEntries(value);
+    return entries.map((entry) => normalizeSchemaValue(entry, item));
   }
 
   return normalizeArrayValue(value);
@@ -2750,10 +2766,7 @@ function normalizeOptionArrayValue(
   value: unknown,
   itemOptions: ConfigFieldChild[],
 ): SchemaArrayOptionValue[] {
-  const entries = normalizeArrayInputEntries(value);
-  if (entries.length === 0) return [];
-
-  return entries.map((entry) => {
+  return normalizeArrayInputEntries(value).map((entry) => {
     const option = inferArrayItemOption(entry, itemOptions);
     return {
       id: createArrayItemId(),
@@ -2763,12 +2776,13 @@ function normalizeOptionArrayValue(
   });
 }
 
-function normalizeSchemaArrayValue(
-  value: unknown,
-  item: ConfigFieldChild,
-): unknown[] {
-  return normalizeArrayInputEntries(value).map((entry) =>
-    normalizeSchemaValue(entry, item),
+function normalizeRuleListEntries(value: unknown): unknown[] {
+  return normalizeArrayInputEntries(value).flatMap((entry) =>
+    typeof entry === "string"
+      ? (entry.match(RULE_LIST_TOKEN) ?? [])
+          .map((token) => token.trim())
+          .filter(Boolean)
+      : [entry],
   );
 }
 

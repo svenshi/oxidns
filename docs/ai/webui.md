@@ -46,6 +46,7 @@ Paths in this guide are relative to `webui/` unless stated otherwise.
   shell components it imports; derive the current component flow from those
   imports instead of preserving a copied chain here.
 - Keep global UI state in `useAppStore` until backend integration introduces a clearer API boundary. Avoid duplicating selected plugin, drawer state, editor mode, or restart/save flags in page-local stores.
+- Keep the update channel in `lib/update-store.ts` as the single source for checks, installation and the CLI command preview. The selected channel must participate in the automatic check key. Switching channels invalidates the previous result, and only an explicit Nightly selection enables prereleases.
 - Treat `PluginInstance` in `lib/types.ts` as the UI model for live plugin instances. Keep its `type` aligned with OxiDNS plugin categories: `server`, `executor`, `matcher`, and `provider`.
 - **Schema registration for a new plugin kind requires one definition-file change.** Add the definition to the category file selected by the current exports under `lib/plugin-definitions/`. The following behavior auto-derives from that definition without another schema registry:
   - Plugin catalog and type-filtered lists (`pluginCatalog`, `getPluginCatalogItemsByType`)

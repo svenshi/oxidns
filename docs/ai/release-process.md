@@ -10,6 +10,32 @@ guide defines review order and invariants; it does not duplicate workflow job,
 target, artifact, or publication-command inventories. Changing a contract in
 only one maintained surface is a release regression.
 
+## Nightly Builds
+
+The scheduled Release workflow runs from the default branch. To run it on
+demand, select the default branch and enable the `nightly` input. The workflow
+selects the numerically highest `vX.Y` or `vX.Y.Z` branch and pins every build
+to its HEAD commit. The workflow derives the root package version from the
+branch, UTC build date and short commit SHA. For example, `v1.8` and `v1.8.0`
+both yield a version such as `1.8.0-nightly.20261228+gd9e2fb36`.
+
+All targets use the same temporary `Cargo.toml` and `Cargo.lock`. The Nightly
+release title must be the exact package version prefixed with `v` so upgrade
+checks can identify the build behind the moving `nightly` tag. Verify the
+title against `oxidns --version` and `oxidns build-info`.
+
+Nightly uses the release packaging jobs and stages the complete asset set
+before replacing the previous prerelease. Stable publication leaves the
+`nightly` tag in place. The next scheduled run still selects the highest
+development branch, even if its version has just been released. Reserve the
+`nightly` tag for this workflow.
+
+The publication job uses `GITHUB_TOKEN` by default. If the
+development branch changes workflow files relative to the default branch,
+GitHub requires workflow write access to tag that commit. In that case, set
+the `NIGHTLY_RELEASE_TOKEN` Actions secret to a repository-scoped token with
+Contents and Workflows write permissions.
+
 ## 1. Build The Release Story From Tags
 
 Start from the latest release tag and use the changes since that tag as the

@@ -63,6 +63,28 @@ describe("schema array entry headers", () => {
   });
 });
 
+describe("forward answer address rules", () => {
+  const schema = executorPluginDefinitions
+    .find((definition) => definition.kind === "forward")!
+    .configSchema.filter((field) => field.key === "bogus_answer_ips");
+
+  it.each([
+    { raw: "0.0.0.0/8, ::1\t&rules.txt" },
+    { raw: ["0.0.0.0/8, ::1", "&rules.txt"] },
+  ])("edits each rule independently in $raw", ({ raw }) => {
+    const base = { bogus_answer_ips: raw };
+    const values = createPluginConfigFormValues(schema, base);
+    const rules = values.bogus_answer_ips as string[];
+    expect(rules).toEqual(["0.0.0.0/8", "::1", "&rules.txt"]);
+    const serialized = serializePluginConfigValues(schema, values);
+    expect(mergePluginConfigFormValues(schema, base, serialized)).toEqual(base);
+    rules[0] = "0.0.0.0";
+    expect(serializePluginConfigValues(schema, values)).toEqual({
+      bogus_answer_ips: ["0.0.0.0", "::1", "&rules.txt"],
+    });
+  });
+});
+
 describe("schema form config merging", () => {
   it("preserves unknown keys recursively while removing reset known keys", () => {
     const schema: ConfigField[] = [

@@ -34,6 +34,7 @@ pub mod dynamic_domain_set;
 pub mod geoip;
 #[cfg(feature = "provider-protobuf")]
 pub mod geosite;
+pub mod hosts_set;
 pub mod ip_set;
 #[cfg(feature = "provider-protobuf")]
 pub(crate) mod v2ray;

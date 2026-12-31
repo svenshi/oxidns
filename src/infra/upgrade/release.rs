@@ -233,6 +233,7 @@ pub(super) fn parse_version(raw: &str) -> std::result::Result<Version, semver::E
 #[derive(Debug, Deserialize)]
 pub(super) struct GitHubRelease {
     pub(super) tag_name: String,
+    pub(super) name: Option<String>,
     pub(super) prerelease: bool,
     pub(super) html_url: Option<String>,
     pub(super) assets: Vec<ReleaseAsset>,
@@ -240,6 +241,15 @@ pub(super) struct GitHubRelease {
 
 impl GitHubRelease {
     pub(super) fn version_string(&self) -> String {
+        // The nightly tag stays fixed while the title tracks the build.
+        if self.tag_name == "nightly"
+            && self.prerelease
+            && let Some(name) = self.name.as_deref()
+            && let Ok(version) = parse_version(name)
+            && version.pre.as_str().starts_with("nightly.")
+        {
+            return version.to_string();
+        }
         self.tag_name.trim_start_matches('v').to_string()
     }
 }

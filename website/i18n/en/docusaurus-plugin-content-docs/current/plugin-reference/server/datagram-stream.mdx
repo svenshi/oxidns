@@ -57,9 +57,36 @@ Listens for DNS over UDP and forwards requests to `entry`.
   - `:port` means dual-stack `[::]:port`; use `0.0.0.0:port` for IPv4-only.
   - Invalid addresses, port conflicts, or bind failures prevent startup.
 
+#### `workers`
+
+- Type: `integer`; Required: no; Default: `available_parallelism().clamp(1, 8)` on Linux, `1` on other platforms or ephemeral port `:0`
+- Purpose: Configures the number of concurrent `SO_REUSEPORT` UDP receive loops.
+- Example: `workers: 4`
+- Requirements:
+  - Must be an integer `>= 1`.
+  - Values greater than `1` require `SO_REUSEPORT` support on the host platform; ephemeral `:0` bindings always clamp to `1`.
+- Runtime impact:
+  - On platforms with kernel `SO_REUSEPORT` load balancing such as Linux, each worker owns its own UDP socket and receive loop, so packet reception is shared across workers.
+  - The automatic choice is usually right. Matching the number of available CPUs gives a good balance between throughput and tail latency; under particularly heavy UDP traffic, a few more workers than CPUs (for example 6–8 on a 4-core host) may raise throughput further if there is CPU headroom.
+  - Each worker has its own socket buffers, so the total buffer capacity is about `workers × socket_buffer_size`. More workers absorb larger bursts, and also queue more requests under overload.
+
+#### `socket_buffer_size`
+
+- Type: `string` or `integer`; Required: no; Default: `128kb` (128 KiB)
+- Purpose: Sets the receive (`SO_RCVBUF`) and send (`SO_SNDBUF`) buffer size of each worker socket.
+- Example: `socket_buffer_size: "256kb"`
+- Requirements:
+  - A plain byte count, or a size with a case-insensitive binary unit: `kb` / `kib` are 1024 bytes and `mb` / `mib` are 1024 KiB, for example `64kb`, `128KiB` or `1mb`.
+  - Must be greater than `0` and at most `4mb` (4 MiB); other values fail configuration validation.
+  - The effective size is also capped by the OS limits `net.core.rmem_max` / `net.core.wmem_max`.
+- Runtime impact:
+  - Usually does not need to be set; the default suits most deployments.
+  - Under extremely high concurrency, bursty traffic, or observed UDP receive-buffer drops, consider raising it to `256kb` or `512kb`.
+  - Larger buffers absorb more of a burst and reduce packet loss, but use more memory and queue more requests under overload, which raises tail latency.
+
 ### Behavior
 
-- Receives requests through a UDP socket.
+- Receives requests through UDP sockets; each worker socket's receive and send buffers are sized by `socket_buffer_size` (128 KiB by default).
 - Windows listeners disable UDP port-unreachable notifications during initialization. A 10054 receive notification caused by a client closing its port does not produce a per-event WARN; other receive errors retain their warnings. If setting the socket option fails, startup logs one warning and the listener continues with notification classification.
 - Replies to queries sent to a local unicast address use the query's original destination IP and port as their source, including IPv4, IPv6, and dual-stack wildcard listeners.
 - Wildcard listeners require per-packet destination information from the operating system. If it cannot be enabled, initialization fails with a suggestion to bind an explicit IP, such as `192.168.1.1:53`. Configure separate listeners when multiple explicit addresses are needed.

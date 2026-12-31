@@ -150,6 +150,7 @@ See [Matcher Plugins](matcher.mdx) for full field reference.
 | [`question`](matcher/request.mdx#question) | Matches request questions using provider `contains_question` semantics. | <PluginAvailability from="minimal" compact /> |
 | [`qtype`](matcher/request.mdx#qtype) | Matches request qtypes. | <PluginAvailability from="minimal" compact /> |
 | [`qclass`](matcher/request.mdx#qclass) | Matches request qclasses. | <PluginAvailability from="minimal" compact /> |
+| [`edns0opt`](matcher/request.mdx#edns0opt) | Matches by the presence of EDNS0 option codes in the request or response OPT record. | <PluginAvailability from="minimal" compact /> |
 | [`client_ip`](matcher/request.mdx#client_ip) | Matches the client source IP. | <PluginAvailability from="minimal" compact /> |
 | [`ptr_ip`](matcher/request.mdx#ptr_ip) | Decodes the IP from a PTR query name and matches it. | <PluginAvailability from="minimal" compact /> |
 
@@ -208,6 +209,7 @@ See [Provider Plugins](provider.mdx) for full field reference.
 | [`domain_set`](provider/domain.mdx#domain_set) | High-performance domain rule set, referenced by `qname`, `cname`, and similar plugins. | <PluginAvailability from="minimal" compact /> |
 | [`dynamic_domain_set`](provider/domain.mdx#dynamic_domain_set) | Writable local domain rule file with hot-snapshot matching, API management, and learned appends. | <PluginAvailability from="standard" compact /> |
 | [`geosite`](provider/domain.mdx#geosite) | Loads one or more codes from the v2ray-rules-dat `geosite.dat` into a reusable domain rule set. | <PluginAvailability from="standard" compact /> |
+| [`hosts_set`](provider/domain.mdx#hosts_set) | Reads files in standard hosts format into a reusable domain rule set. | <PluginAvailability from="minimal" compact /> |
 | [`adguard_rule`](provider/domain.mdx#adguard_rule) | Provides a reusable subset of AdGuard Home DNS rule evaluation as a provider. | <PluginAvailability from="standard" compact /> |
 | [`ip_set`](provider/ip.mdx#ip_set) | IP / CIDR rule set, referenced by `client_ip`, `resp_ip`, `ptr_ip`, and similar matchers. | <PluginAvailability from="minimal" compact /> |
 | [`geoip`](provider/ip.mdx#geoip) | Loads one or more codes from the v2ray-rules-dat `geoip.dat` into a reusable IP / CIDR set. | <PluginAvailability from="standard" compact /> |

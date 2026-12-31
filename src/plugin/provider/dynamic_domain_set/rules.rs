@@ -1,14 +1,17 @@
 // SPDX-FileCopyrightText: 2025 Sven Shi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Display;
 
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 
+use crate::core::rule_matcher::{
+    DomainRuleKind, normalize_domain_cow, split_domain_rule_expression,
+};
 use crate::infra::error::{DnsError, Result as DnsResult};
+use crate::plugin::domain_rules::{DomainRuleDiagnostics, InvalidDomainRule, validate_domain_rule};
 
 /// Rule kind used when the caller supplies a bare domain instead of an
 /// explicit `full:` or `domain:` expression.
@@ -56,100 +59,84 @@ pub(super) fn canonicalize_rules(
     raw_rules: Vec<String>,
     default_kind: DynamicDomainRuleKind,
     source: &str,
+    tag: &str,
+    policy: InvalidRulePolicy,
 ) -> DnsResult<Vec<String>> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let mut diagnostics = DomainRuleDiagnostics::default();
     for (idx, raw) in raw_rules.into_iter().enumerate() {
-        let rule = canonicalize_rule(&raw, default_kind, format!("{source}[{idx}]"))?;
+        let location = format!("{source}[{idx}]");
+        let (rule, warning) = match canonicalize_rule(&raw, default_kind) {
+            Ok(result) => result,
+            Err(error) if policy == InvalidRulePolicy::Skip => {
+                diagnostics.invalid(&location, &raw, &error);
+                continue;
+            }
+            Err(error) => return Err(DnsError::InvalidRule(format!("{location}: {error}"))),
+        };
+        if let Some(reason) = warning {
+            diagnostics.suspicious(&location, &raw, reason);
+        }
         // Collapse duplicates within one request/file while preserving the
         // first occurrence order for list output and rewritten files.
         if seen.insert(rule.clone()) {
             out.push(rule);
         }
     }
+    diagnostics.log(tag, "dynamic_domain_set");
     Ok(out)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InvalidRulePolicy {
+    Skip,
+    Reject,
 }
 
 pub(super) fn canonicalize_rule(
     raw: &str,
     default_kind: DynamicDomainRuleKind,
-    source: impl Display,
-) -> DnsResult<String> {
+) -> Result<(String, Option<&'static str>), InvalidDomainRule> {
+    if raw.contains(['\r', '\n']) {
+        return Err(InvalidDomainRule::new(
+            "multiline_rule",
+            "dynamic rules must fit on one line",
+        ));
+    }
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(DnsError::plugin(format!(
-            "dynamic_domain_set {source} cannot be empty"
-        )));
-    }
-    let has_explicit_prefix = has_domain_rule_prefix(trimmed);
-    if !has_explicit_prefix {
-        let normalized = normalize_plain_domain(trimmed, &source)?;
-        return Ok(format!("{}:{}", default_kind.prefix(), normalized));
-    }
+    let (kind, value) = split_domain_rule_expression(trimmed);
+    let kind = if value.len() == trimmed.len() {
+        match default_kind {
+            DynamicDomainRuleKind::Full => DomainRuleKind::Full,
+            DynamicDomainRuleKind::Domain => DomainRuleKind::Domain,
+        }
+    } else {
+        kind
+    };
+    let warning = validate_domain_rule(kind, value)?;
 
     // Store every non-regex domain expression in one canonical spelling. That
     // makes duplicate suppression independent of case and trailing dots.
-    let (kind, value) = split_dynamic_rule_expression(trimmed);
-    match kind {
-        DynamicRuleExpressionKind::Full => {
-            let normalized = normalize_plain_domain(value, &source)?;
-            Ok(format!("full:{normalized}"))
-        }
-        DynamicRuleExpressionKind::Domain => {
-            let normalized = normalize_plain_domain(value, &source)?;
-            Ok(format!("domain:{normalized}"))
-        }
-        DynamicRuleExpressionKind::Keyword => {
-            let normalized = normalize_plain_domain(value, &source)?;
-            Ok(format!("keyword:{normalized}"))
-        }
-        DynamicRuleExpressionKind::Regexp => {
+    let rule = match kind {
+        DomainRuleKind::Full => format!("full:{}", normalize_domain_cow(value.trim())),
+        DomainRuleKind::Domain => format!("domain:{}", normalize_domain_cow(value.trim())),
+        DomainRuleKind::Keyword => format!("keyword:{}", normalize_domain_cow(value.trim())),
+        DomainRuleKind::Regexp => {
             let value = value.trim();
-            if value.is_empty() {
-                return Err(DnsError::plugin(format!(
-                    "dynamic_domain_set {source} has empty regexp expression"
-                )));
-            }
             RegexBuilder::new(value)
                 .case_insensitive(true)
                 .build()
                 .map_err(|err| {
-                    DnsError::plugin(format!(
-                        "dynamic_domain_set {source} has invalid regexp expression '{value}': {err}"
-                    ))
+                    InvalidDomainRule::new(
+                        "invalid_regexp",
+                        format!("invalid regexp expression '{value}': {err}"),
+                    )
                 })?;
-            Ok(format!("regexp:{value}"))
+            format!("regexp:{value}")
         }
-    }
-}
-
-fn has_domain_rule_prefix(raw: &str) -> bool {
-    raw.starts_with("full:")
-        || raw.starts_with("domain:")
-        || raw.starts_with("keyword:")
-        || raw.starts_with("regexp:")
-}
-
-#[derive(Debug, Clone, Copy)]
-enum DynamicRuleExpressionKind {
-    Full,
-    Domain,
-    Keyword,
-    Regexp,
-}
-
-fn split_dynamic_rule_expression(raw: &str) -> (DynamicRuleExpressionKind, &str) {
-    if let Some(value) = raw.strip_prefix("full:") {
-        (DynamicRuleExpressionKind::Full, value)
-    } else if let Some(value) = raw.strip_prefix("domain:") {
-        (DynamicRuleExpressionKind::Domain, value)
-    } else if let Some(value) = raw.strip_prefix("keyword:") {
-        (DynamicRuleExpressionKind::Keyword, value)
-    } else if let Some(value) = raw.strip_prefix("regexp:") {
-        (DynamicRuleExpressionKind::Regexp, value)
-    } else {
-        (DynamicRuleExpressionKind::Domain, raw)
-    }
+    };
+    Ok((rule, warning))
 }
 
 fn normalize_plain_domain(raw: &str, source: impl Display) -> DnsResult<String> {
@@ -160,33 +147,4 @@ fn normalize_plain_domain(raw: &str, source: impl Display) -> DnsResult<String> 
         )));
     }
     Ok(normalized.into_owned())
-}
-
-fn normalize_domain_cow(domain: &str) -> Cow<'_, str> {
-    // Keep the common already-normalized path allocation-free. Learned qnames
-    // arrive normalized most of the time, while manual/API input may need
-    // trimming, lowercasing, and trailing-dot removal.
-    let bytes = domain.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
-        start += 1;
-    }
-
-    let mut end = bytes.len();
-    while end > start && bytes[end - 1].is_ascii_whitespace() {
-        end -= 1;
-    }
-    while end > start && bytes[end - 1] == b'.' {
-        end -= 1;
-    }
-    if start == end {
-        return Cow::Borrowed("");
-    }
-
-    let slice = &domain[start..end];
-    if slice.bytes().any(|b| b.is_ascii_uppercase()) {
-        Cow::Owned(slice.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(slice)
-    }
 }

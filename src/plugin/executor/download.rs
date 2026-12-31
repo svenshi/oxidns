@@ -8,7 +8,9 @@
 //!
 //! Execution semantics:
 //! - each configured download runs sequentially in declaration order;
-//! - a failed item logs a warning and does not stop later items;
+//! - an item that fails in a way that may not repeat, or times out, is tried
+//!   again up to `retries` times, with a growing delay;
+//! - an item that still fails logs a warning and does not stop later items;
 //! - the executor always returns [`ExecStep::Next`]; and
 //! - the DNS request/response itself is never mutated.
 
@@ -23,7 +25,7 @@ use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 use tokio::sync::Mutex;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tracing::{info, warn};
 use url::Url;
 
@@ -46,12 +48,15 @@ use crate::plugin_factory;
 mod api;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_RETRIES: u32 = 10;
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct DownloadConfig {
     #[serde(default, deserialize_with = "deserialize_duration_option")]
     timeout: Option<Duration>,
+    retries: Option<u32>,
     insecure_skip_verify: Option<bool>,
     outbound: Option<String>,
     socks5: Option<String>,
@@ -81,6 +86,7 @@ struct DownloadMetrics {
     success_total: AtomicU64,
     failure_total: AtomicU64,
     timeout_total: AtomicU64,
+    retry_total: AtomicU64,
 }
 
 impl DownloadMetrics {
@@ -90,6 +96,7 @@ impl DownloadMetrics {
             success_total: AtomicU64::new(0),
             failure_total: AtomicU64::new(0),
             timeout_total: AtomicU64::new(0),
+            retry_total: AtomicU64::new(0),
         }
     }
 }
@@ -123,6 +130,12 @@ impl MetricSource for DownloadMetrics {
             &labels,
             self.timeout_total.load(Ordering::Relaxed),
         ));
+        sink.emit(MetricSample::counter(
+            "download_retry_total",
+            "Total retry attempts of file downloads, whatever their outcome.",
+            &labels,
+            self.retry_total.load(Ordering::Relaxed),
+        ));
     }
 }
 
@@ -136,6 +149,7 @@ struct DownloadRuntime {
     tag: String,
     client: HttpClient,
     timeout: Duration,
+    retries: u32,
     downloads: Vec<DownloadTarget>,
     insecure_skip_verify: bool,
     socks5: Option<String>,
@@ -171,14 +185,42 @@ impl Executor for DownloadExecutor {
     }
 }
 
+#[derive(Debug)]
+enum DownloadFailure {
+    Failed(DnsError),
+    TimedOut,
+}
+
+impl std::fmt::Display for DownloadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(err) => err.fmt(f),
+            Self::TimedOut => f.write_str("timed out"),
+        }
+    }
+}
+
+impl DownloadFailure {
+    /// Whether another attempt could succeed. A missing file, a refused
+    /// certificate or a full disk would only fail again.
+    fn may_not_repeat(&self) -> bool {
+        matches!(self, Self::TimedOut | Self::Failed(DnsError::Transient(_)))
+    }
+}
+
+/// Delay before the given retry, counted from 1: 1s, 2s, 4s and so on.
+fn retry_delay(retry: u32) -> Duration {
+    Duration::from_secs(1 << (retry - 1).min(5)).min(MAX_RETRY_DELAY)
+}
+
 impl DownloadRuntime {
     async fn download_batch(&self, downloads: &[DownloadTarget]) -> (usize, usize) {
         let mut success_count = 0usize;
         let mut failure_count = 0usize;
 
         for item in downloads {
-            match timeout(self.timeout, self.download_one(item)).await {
-                Ok(Ok(())) => {
+            match self.download_with_retries(item).await {
+                Ok(()) => {
                     success_count += 1;
                     self.metrics.success_total.fetch_add(1, Ordering::Relaxed);
                     info!(
@@ -191,7 +233,7 @@ impl DownloadRuntime {
                         "download completed"
                     );
                 }
-                Ok(Err(err)) => {
+                Err(DownloadFailure::Failed(err)) => {
                     failure_count += 1;
                     self.metrics.failure_total.fetch_add(1, Ordering::Relaxed);
                     warn!(
@@ -202,7 +244,7 @@ impl DownloadRuntime {
                         "download failed; continuing with remaining items"
                     );
                 }
-                Err(_) => {
+                Err(DownloadFailure::TimedOut) => {
                     failure_count += 1;
                     self.metrics.timeout_total.fetch_add(1, Ordering::Relaxed);
                     warn!(
@@ -227,6 +269,40 @@ impl DownloadRuntime {
         (success_count, failure_count)
     }
 
+    /// Downloads one item, trying again up to `retries` times after a failure
+    /// that may not repeat. Every attempt has the whole `timeout`; the outcome
+    /// is that of the last one.
+    async fn download_with_retries(
+        &self,
+        item: &DownloadTarget,
+    ) -> std::result::Result<(), DownloadFailure> {
+        let mut retry = 0;
+        loop {
+            let failure = match timeout(self.timeout, self.download_one(item)).await {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err(err)) => DownloadFailure::Failed(err),
+                Err(_) => DownloadFailure::TimedOut,
+            };
+            if retry >= self.retries || !failure.may_not_repeat() {
+                return Err(failure);
+            }
+            retry += 1;
+            let delay = retry_delay(retry);
+            warn!(
+                plugin = %self.tag,
+                url = %item.url,
+                target = %item.path.display(),
+                error = %failure,
+                retry,
+                retries = self.retries,
+                delay_ms = delay.as_millis(),
+                "download attempt failed; trying again"
+            );
+            sleep(delay).await;
+            self.metrics.retry_total.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     async fn download_one(&self, item: &DownloadTarget) -> Result<()> {
         self.client
             .download(
@@ -242,6 +318,12 @@ impl DownloadRuntime {
 pub struct DownloadFactory;
 
 impl PluginFactory for DownloadFactory {
+    fn validate_config(&self, plugin_config: &PluginConfig) -> Result<()> {
+        let cfg = download_config(plugin_config)?;
+        checked_retries(&plugin_config.tag, cfg.retries)?;
+        resolve_download_targets(&plugin_config.tag, cfg.downloads).map(|_| ())
+    }
+
     fn prepare_startup<'a>(
         &'a self,
         plugin_config: &'a PluginConfig,
@@ -273,6 +355,7 @@ impl PluginFactory for DownloadFactory {
                 tag: plugin_tag.clone(),
                 client: HttpClient::new(runtime.http_options.clone()),
                 timeout: runtime.timeout,
+                retries: runtime.retries,
                 downloads: runtime.downloads.clone(),
                 insecure_skip_verify: runtime.insecure_skip_verify,
                 socks5: runtime.raw_socks5,
@@ -289,8 +372,8 @@ impl PluginFactory for DownloadFactory {
             );
 
             for item in missing_targets {
-                match timeout(executor.timeout, executor.download_one(item)).await {
-                    Ok(Ok(())) => {
+                match executor.download_with_retries(item).await {
+                    Ok(()) => {
                         info!(
                             plugin = %executor.tag,
                             url = %item.url,
@@ -298,7 +381,7 @@ impl PluginFactory for DownloadFactory {
                             "startup download completed for missing target"
                         );
                     }
-                    Ok(Err(err)) => {
+                    Err(DownloadFailure::Failed(err)) => {
                         return Err(DnsError::plugin(format!(
                             "startup download failed for '{}' -> '{}': {}",
                             item.url,
@@ -306,7 +389,7 @@ impl PluginFactory for DownloadFactory {
                             err
                         )));
                     }
-                    Err(_) => {
+                    Err(DownloadFailure::TimedOut) => {
                         return Err(DnsError::plugin(format!(
                             "startup download timed out for '{}' -> '{}'",
                             item.url,
@@ -332,6 +415,7 @@ impl PluginFactory for DownloadFactory {
                 tag: plugin_config.tag.clone(),
                 client: HttpClient::new(runtime.http_options),
                 timeout: runtime.timeout,
+                retries: runtime.retries,
                 downloads: runtime.downloads,
                 insecure_skip_verify: runtime.insecure_skip_verify,
                 socks5: runtime.raw_socks5,
@@ -365,6 +449,7 @@ impl PluginFactory for DownloadFactory {
                     |raw| DnsError::plugin(format!("invalid download socks5 proxy '{}'", raw)),
                 )?),
                 timeout: DEFAULT_TIMEOUT,
+                retries: 0,
                 downloads,
                 insecure_skip_verify: false,
                 socks5: None,
@@ -377,6 +462,7 @@ impl PluginFactory for DownloadFactory {
 
 struct DownloadRuntimeConfig {
     timeout: Duration,
+    retries: u32,
     downloads: Vec<DownloadTarget>,
     insecure_skip_verify: bool,
     startup_if_missing: bool,
@@ -385,11 +471,7 @@ struct DownloadRuntimeConfig {
 }
 
 fn build_download_runtime_config(plugin_config: &PluginConfig) -> Result<DownloadRuntimeConfig> {
-    let cfg = plugin_config
-        .args
-        .clone()
-        .ok_or_else(|| DnsError::plugin("download requires configuration arguments"))
-        .and_then(parse_download_config)?;
+    let cfg = download_config(plugin_config)?;
 
     let insecure_skip_verify = cfg.insecure_skip_verify.unwrap_or(false);
     let http_options = HttpClientOptions::from_outbound(
@@ -401,12 +483,32 @@ fn build_download_runtime_config(plugin_config: &PluginConfig) -> Result<Downloa
 
     Ok(DownloadRuntimeConfig {
         timeout: cfg.timeout.unwrap_or(DEFAULT_TIMEOUT),
+        retries: checked_retries(&plugin_config.tag, cfg.retries)?,
         downloads: resolve_download_targets(&plugin_config.tag, cfg.downloads)?,
         insecure_skip_verify,
         startup_if_missing: cfg.startup_if_missing.unwrap_or(true),
         raw_socks5: cfg.socks5,
         http_options,
     })
+}
+
+/// The configured `retries`, none by default.
+fn checked_retries(plugin_tag: &str, retries: Option<u32>) -> Result<u32> {
+    match retries.unwrap_or(0) {
+        retries @ 0..=MAX_RETRIES => Ok(retries),
+        _ => Err(DnsError::plugin(format!(
+            "plugin '{}' field 'args.retries' must be at most {}",
+            plugin_tag, MAX_RETRIES
+        ))),
+    }
+}
+
+fn download_config(plugin_config: &PluginConfig) -> Result<DownloadConfig> {
+    plugin_config
+        .args
+        .clone()
+        .ok_or_else(|| DnsError::plugin("download requires configuration arguments"))
+        .and_then(parse_download_config)
 }
 
 fn parse_download_config(args: Value) -> Result<DownloadConfig> {
@@ -593,6 +695,36 @@ mod tests {
     }
 
     #[test]
+    fn test_retries_default_to_none_and_are_bounded() {
+        let config = |retries: &str| {
+            let args = format!(
+                "{retries}\ndownloads:\n  - url: https://example.com/a.txt\n    dir: /tmp\n"
+            );
+            let args = serde_yaml_ng::from_str(&args).unwrap();
+            let config = plugin_config("dl", "download", Some(args));
+            let runtime = build_download_runtime_config(&config);
+            // Validation refuses what building the plugin would.
+            assert_eq!(
+                DownloadFactory.validate_config(&config).is_ok(),
+                runtime.is_ok()
+            );
+            runtime
+        };
+        assert_eq!(config("").unwrap().retries, 0);
+        assert_eq!(config("retries: 10").unwrap().retries, 10);
+        let err = config("retries: 11").err().expect("11 should be rejected");
+        assert!(err.to_string().contains("must be at most 10"));
+    }
+
+    #[test]
+    fn test_retry_delay_doubles_up_to_the_limit() {
+        let delays: Vec<_> = (1..=MAX_RETRIES)
+            .map(|retry| retry_delay(retry).as_secs())
+            .collect();
+        assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30, 30, 30, 30]);
+    }
+
+    #[test]
     fn test_parse_socks5_accepts_and_rejects_values() {
         let parsed = parse_socks5(Some("127.0.0.1:1080")).expect("valid socks5 should parse");
         assert!(parsed.is_some());
@@ -608,6 +740,7 @@ mod tests {
                 tag: "download".to_string(),
                 client: HttpClient::new(HttpClientOptions::new(false, None)),
                 timeout: Duration::from_millis(10),
+                retries: 0,
                 downloads: vec![DownloadTarget {
                     url: "http://127.0.0.1:9/missing.txt".to_string(),
                     dir: PathBuf::from("/tmp"),

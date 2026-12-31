@@ -316,6 +316,27 @@ mod tests {
     }
 
     #[test]
+    fn nightly_release_uses_the_build_version_from_its_title() {
+        let mut release = GitHubRelease {
+            tag_name: "nightly".to_string(),
+            name: Some("v1.8.0-nightly.20261228+gd9e2fb36".to_string()),
+            prerelease: true,
+            html_url: None,
+            assets: vec![],
+        };
+        let version = release.version_string();
+        assert_eq!(version, "1.8.0-nightly.20261228+gd9e2fb36");
+        assert!(!is_newer_version(&version, &version));
+        assert!(is_newer_version(&version, "1.8.0-nightly.20261227"));
+        assert!(is_newer_version("1.8.0", &version));
+
+        release.name = Some("OxiDNS Nightly".to_string());
+        assert_eq!(release.version_string(), "nightly");
+        release.name = Some("v1.8.0".to_string());
+        assert_eq!(release.version_string(), "nightly");
+    }
+
+    #[test]
     fn github_request_headers_include_authorization_when_token_is_set() {
         let headers = github_request_headers(Some(" ghp_test "));
         assert!(headers.iter().any(|(name, value)| {
@@ -452,6 +473,7 @@ mod tests {
     fn explicit_asset_overrides_bundle_selection() {
         let release = GitHubRelease {
             tag_name: "v1.2.3".to_string(),
+            name: None,
             prerelease: false,
             html_url: None,
             assets: vec![

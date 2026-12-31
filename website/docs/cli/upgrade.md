@@ -26,7 +26,21 @@ sudo oxidns upgrade apply
 sudo oxidns upgrade apply --no-restart
 ```
 
-通用参数：
+### 检查与安装 Nightly
+
+默认目标 `latest` 指向最新正式版。每次使用 Nightly 都要指定 `--target nightly --allow-prerelease`。只传 `--allow-prerelease` 时，查询目标仍是 `latest`。
+
+```bash
+oxidns upgrade check --target nightly --allow-prerelease
+oxidns upgrade download --target nightly --allow-prerelease
+oxidns upgrade apply --target nightly --allow-prerelease
+```
+
+`check` 从发布标题读取具体构建版本，例如 `1.8.0-nightly.20261228+gd9e2fb36`。如果只想保存安装包，运行 `download`。直接运行 `apply` 会自行检查版本、下载并安装更新。
+
+切回正式版时，先运行 `oxidns upgrade check --target latest`。如果正式版较新，运行 `oxidns upgrade apply --target latest`。如果正式版较早，确认要降级后再加 `--force`。使用 WebUI 时，参见[选择更新渠道](../webui.md#选择更新渠道)。
+
+## 通用参数
 
 - `--target <TAG|latest>`
   - Release tag 或 `latest`。

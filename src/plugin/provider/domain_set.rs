@@ -24,12 +24,13 @@ use serde::Deserialize;
 use tracing::{debug, info};
 
 use crate::config::types::PluginConfig;
-use crate::core::rule_matcher::{DomainRuleMatcher, split_domain_rule_expression};
+use crate::core::rule_matcher::DomainRuleMatcher;
 use crate::infra::clock::AppClock;
 use crate::infra::error::{DnsError, Result as DnsResult};
-use crate::infra::io::{LineClassifier, TextLocation, TextSource};
+use crate::infra::io::{LineClassifier, TextSource};
 use crate::infra::task::spawn_isolated_build;
 use crate::plugin::dependency::DependencySpec;
+use crate::plugin::domain_rules::DomainRuleDiagnostics;
 use crate::plugin::provider::Provider;
 use crate::plugin::{Plugin, PluginFactory, UninitializedPlugin};
 use crate::plugin_factory;
@@ -62,19 +63,28 @@ pub struct DomainSet {
 }
 
 impl DomainSet {
-    fn build_local_snapshot(tag: &str, args: &DomainSetArgs) -> DnsResult<DomainSetSnapshot> {
+    fn build_local_snapshot(
+        tag: &str,
+        args: &DomainSetArgs,
+    ) -> DnsResult<(DomainSetSnapshot, usize)> {
         let start_ms = AppClock::elapsed_millis();
         let mut matcher = DomainRuleMatcher::default();
         let mut local_rules = 0usize;
+        let mut diagnostics = DomainRuleDiagnostics::default();
         TextSource::new("args.exps", &args.exps, &args.files)
-            .scan(&LineClassifier::new(&["#"]), |line| {
+            .scan(&LineClassifier::new(&["#"]), |line| -> DnsResult<()> {
                 if line.annotations().blank || line.annotations().leading_comment.is_some() {
                     return Ok(());
                 }
-                local_rules += 1;
-                add_domain_rule_from_source(&mut matcher, line.trimmed(), line.location())
+                local_rules += usize::from(diagnostics.add_expression(
+                    &mut matcher,
+                    line.trimmed(),
+                    line.location(),
+                ));
+                Ok(())
             })
             .map_err(|error| DnsError::plugin(format!("failed to load domain rules: {error}")))?;
+        diagnostics.log(tag, "domain_set");
         matcher.finalize().map_err(DnsError::plugin)?;
 
         let has_domain_rules = matcher.has_rules();
@@ -86,6 +96,7 @@ impl DomainSet {
         info!(
             tag = %tag,
             local_rules,
+            skipped_rules = diagnostics.skipped(),
             referenced_sets = args.sets.len(),
             full_rules = total_full_rules,
             domain_rules = total_domain_rules,
@@ -96,7 +107,7 @@ impl DomainSet {
             "domain_set snapshot built"
         );
 
-        Ok(DomainSetSnapshot { matcher })
+        Ok((DomainSetSnapshot { matcher }, diagnostics.skipped()))
     }
 }
 
@@ -165,10 +176,17 @@ impl Provider for DomainSet {
     async fn reload(&self) -> DnsResult<()> {
         let tag = self.tag.clone();
         let args = self.args.clone();
-        let snapshot = spawn_isolated_build("domain_set snapshot build", move || {
+        let (snapshot, skipped) = spawn_isolated_build("domain_set snapshot build", move || {
             Self::build_local_snapshot(&tag, &args)
         })
         .await?;
+        if skipped > 0 && !snapshot.matcher.has_rules() && self.snapshot.load().matcher.has_rules()
+        {
+            return Err(DnsError::plugin(format!(
+                "domain_set '{}' reload skipped all {skipped} invalid rules; keeping previous snapshot",
+                self.tag
+            )));
+        }
         self.snapshot.store(Arc::new(snapshot));
         Ok(())
     }
@@ -227,17 +245,6 @@ impl PluginFactory for DomainSetFactory {
     }
 }
 
-fn add_domain_rule_from_source(
-    matcher: &mut DomainRuleMatcher,
-    exp: &str,
-    source: TextLocation<'_>,
-) -> DnsResult<()> {
-    let (kind, value) = split_domain_rule_expression(exp);
-    matcher
-        .add_rule(kind, value, "")
-        .map_err(|error| DnsError::plugin(format!("invalid domain rule in {source}: {error}")))
-}
-
 #[cfg(test)]
 fn add_domain_rule(matcher: &mut DomainRuleMatcher, exp: &str, source: &str) -> DnsResult<()> {
     matcher
@@ -251,21 +258,6 @@ mod tests {
 
     use super::*;
     use crate::proto::Name;
-
-    fn load_rules_text(
-        matcher: &mut DomainRuleMatcher,
-        source_name: &str,
-        content: &str,
-    ) -> DnsResult<()> {
-        for (line_no, raw) in content.lines().enumerate() {
-            if raw.trim().is_empty() || raw.trim_start().starts_with('#') {
-                continue;
-            }
-            let source = format!("file '{}', line {}", source_name, line_no + 1);
-            add_domain_rule(matcher, raw.trim(), &source)?;
-        }
-        Ok(())
-    }
 
     #[test]
     fn test_domain_match_priority() {
@@ -296,15 +288,58 @@ mod tests {
     }
 
     #[test]
-    fn test_file_line_error_has_line_number() {
-        let mut m = DomainRuleMatcher::default();
-        let err =
-            load_rules_text(&mut m, "inline-domain-test", "google.com\nregexp:[bad\n").unwrap_err();
-        let msg = err.to_string();
+    fn test_invalid_rules_do_not_poison_snapshot() {
+        AppClock::start();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("domains.txt");
+        std::fs::write(&path, "google.com\nregexp:[bad\ndomain:bad..example\n").unwrap();
+        let args = DomainSetArgs {
+            files: vec![path.display().to_string()],
+            exps: vec!["domain:inlined.example # note".into()],
+            ..Default::default()
+        };
+        let (snapshot, skipped) = DomainSet::build_local_snapshot("test", &args).unwrap();
+        assert_eq!(skipped, 3);
         assert!(
-            msg.contains("line 2"),
-            "error should include line number: {msg}"
+            snapshot
+                .matcher
+                .is_match_name(&Name::from_ascii("google.com").unwrap())
         );
+        assert!(
+            !snapshot
+                .matcher
+                .is_match_name(&Name::from_ascii("bad.example").unwrap())
+        );
+        assert!(
+            !snapshot
+                .matcher
+                .is_match_name(&Name::from_ascii("inlined.example").unwrap())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_reload_all_invalid_keeps_snapshot_but_empty_file_clears() {
+        AppClock::start();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("domains.txt");
+        std::fs::write(&path, "valid.example\n").unwrap();
+        let provider = DomainSet {
+            tag: "test".into(),
+            args: Arc::new(DomainSetArgs {
+                files: vec![path.display().to_string()],
+                ..Default::default()
+            }),
+            referenced_sets: Vec::new(),
+            snapshot: ArcSwap::from_pointee(DomainSetSnapshot::default()),
+        };
+        provider.reload().await.unwrap();
+        let name = Name::from_ascii("valid.example").unwrap();
+        std::fs::write(&path, "domain:.bad\nregexp:[\n").unwrap();
+        assert!(provider.reload().await.is_err());
+        assert!(provider.contains_name(&name));
+        std::fs::write(&path, "# empty\n").unwrap();
+        provider.reload().await.unwrap();
+        assert!(!provider.contains_name(&name));
     }
 
     #[test]

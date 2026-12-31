@@ -1,25 +1,101 @@
 name: Release
+run-name: ${{ (github.event_name == 'schedule' || inputs.nightly) && 'OxiDNS Nightly' || format('Release {0}', github.ref_name) }}
 
 on:
+  schedule:
+    - cron: "17 18 * * *"
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Build and publish the latest development branch as Nightly
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: release-${{ (github.event_name == 'schedule' || inputs.nightly) && 'nightly' || github.run_id }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  source:
+    name: Resolve build source
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.nightly.outputs.sha || github.sha }}
+      branch: ${{ steps.nightly.outputs.branch }}
+      version: ${{ steps.nightly.outputs.version }}
+    steps:
+      - name: Select the highest development version
+        id: nightly
+        if: github.event_name == 'schedule' || inputs.nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/branches?per_page=100" \
+            --jq '.[] | select(.name | test("^v[0-9]+[.][0-9]+([.][0-9]+)?$")) | [.name, .commit.sha] | @tsv' \
+            | sort -V | tail -n 1)
+          if [[ -z "$latest" ]]; then
+            echo "::error::No development branch matching vX.Y or vX.Y.Z"
+            exit 1
+          fi
+          read -r branch sha <<< "$latest"
+          base=${branch#v}
+          if [[ "$base" != *.*.* ]]; then
+            base="$base.0"
+          fi
+          version="$base-nightly.$(date -u +%Y%m%d)+g${sha:0:8}"
+          echo "Building $version from $branch at $sha"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Nightly source
+        if: steps.nightly.outputs.version != ''
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.nightly.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set the Nightly package version
+        if: steps.nightly.outputs.version != ''
+        env:
+          VERSION: ${{ steps.nightly.outputs.version }}
+        run: |
+          set -euo pipefail
+          sed -i "/^\[package\]$/,/^\[/ s/^version = .*/version = \"$VERSION\"/" Cargo.toml
+          cargo update --workspace
+          cargo metadata --locked --no-deps --format-version 1 \
+            | jq -e --arg version "$VERSION" '.packages[] | select(.name == "oxidns") | .version == $version'
+
+      - name: Share Nightly manifests across all targets
+        if: steps.nightly.outputs.version != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-cargo
+          path: |
+            Cargo.toml
+            Cargo.lock
+          if-no-files-found: error
+
   webui:
     name: Build WebUI
     runs-on: ubuntu-latest
+    needs: source
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
@@ -55,7 +131,7 @@ jobs:
   release:
     name: Build full ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    needs: webui
+    needs: [source, webui]
     strategy:
       fail-fast: false
       matrix:
@@ -167,6 +243,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+
+      - name: Download Nightly manifests
+        if: needs.source.outputs.version != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: nightly-cargo
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -304,7 +389,7 @@ jobs:
   slim-release:
     name: Build ${{ matrix.bundle }} ${{ matrix.target }}
     runs-on: ubuntu-latest
-    needs: webui
+    needs: [source, webui]
     strategy:
       fail-fast: false
       matrix:
@@ -321,6 +406,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+
+      - name: Download Nightly manifests
+        if: needs.source.outputs.version != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: nightly-cargo
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -392,11 +486,64 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  publish-nightly:
+    name: Publish Nightly
+    if: needs.source.outputs.branch != ''
+    needs: [source, release, slim-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: oxidns-*
+          merge-multiple: true
+          path: artifacts
+
+      - name: Publish the rolling prerelease
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_RELEASE_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.source.outputs.branch }}
+          SHA: ${{ needs.source.outputs.sha }}
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          draft="nightly-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          notes="OxiDNS Nightly built from $BRANCH at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$SHA.
+
+          [Build log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+
+          previous=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == "nightly") | .prerelease')
+          if [[ -n "$previous" && "$previous" != true ]]; then
+            echo "::error::The nightly tag belongs to a stable release"
+            exit 1
+          fi
+
+          # Upload the complete set before replacing the previous nightly.
+          gh release create "$draft" artifacts/* --draft --prerelease --latest=false \
+            --target "$SHA" --title "v$VERSION" --notes "$notes"
+
+          # GitHub ignores target_commitish for an existing tag, even without a release.
+          tag=$(gh api "repos/$GH_REPO/git/matching-refs/tags/nightly" \
+            --jq '.[] | select(.ref == "refs/tags/nightly") | .object.sha')
+          if [[ -n "$tag" && "$tag" != "$SHA" ]]; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$SHA" -F force=true
+          fi
+          if [[ "$previous" == true ]]; then
+            gh release delete nightly --yes
+          fi
+          gh release edit "$draft" --tag nightly --target "$SHA" --draft=false --prerelease --latest=false
+
   publish:
     name: Publish release
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [release, slim-release]
+    if: startsWith(github.ref, 'refs/tags/') && needs.source.outputs.branch == ''
+    needs: [source, release, slim-release]
+    permissions:
+      contents: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -509,6 +656,9 @@ jobs:
     name: Publish Docker Images
     if: startsWith(github.ref, 'refs/tags/')
     needs: publish
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/docker.yml
     with:
       OXIDNS_VERSION: ${{ github.ref_name }}

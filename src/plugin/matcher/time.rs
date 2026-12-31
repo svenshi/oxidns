@@ -14,9 +14,9 @@
 //! allocating or locking.
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 use tracing::info;
@@ -370,25 +370,16 @@ impl CompiledPeriod {
 
 impl TimeMatcher {
     #[inline]
-    fn matches_zoned(&self, now: &Zoned) -> bool {
-        let current_minute = minute_of_day(now);
-        let today = calendar_day(now.date());
-        let yesterday = now.date().yesterday().map(calendar_day).unwrap_or(today);
+    fn matches_timestamp(&self, timestamp: Timestamp) -> bool {
+        let now = self.timezone.to_datetime(timestamp);
+        let current_minute = now.hour() as u16 * 60 + now.minute() as u16;
+        let date = now.date();
+        let today = calendar_day(date);
+        let yesterday = date.yesterday().map(calendar_day).unwrap_or(today);
         self.periods
             .iter()
             .any(|period| period.matches(current_minute, today, yesterday))
     }
-
-    #[cfg(test)]
-    fn matches_timestamp(&self, timestamp: Timestamp) -> bool {
-        self.matches_zoned(&timestamp.to_zoned(self.timezone.clone()))
-    }
-}
-
-#[inline]
-fn minute_of_day(now: &Zoned) -> u16 {
-    let time = now.time();
-    time.hour() as u16 * 60 + time.minute() as u16
 }
 
 #[inline]
@@ -434,7 +425,7 @@ impl Plugin for TimeMatcher {
 impl Matcher for TimeMatcher {
     #[hotpath::measure]
     fn is_match(&self, _context: &mut DnsContext) -> bool {
-        self.matches_zoned(&Timestamp::now().to_zoned(self.timezone.clone()))
+        self.matches_timestamp(Timestamp::now())
     }
 }
 

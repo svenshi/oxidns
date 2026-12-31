@@ -13,7 +13,9 @@ use tracing::{info, warn};
 #[cfg(feature = "api")]
 use super::api::{RulesListResponse, register_api};
 use super::config::DynamicDomainSetConfig;
-use super::rules::{DynamicDomainMutation, DynamicDomainRuleKind, canonicalize_rules};
+use super::rules::{
+    DynamicDomainMutation, DynamicDomainRuleKind, InvalidRulePolicy, canonicalize_rules,
+};
 use super::storage::{append_rule_file, read_rule_file, rewrite_rule_file};
 use crate::core::rule_matcher::{DomainRuleKind, DomainRuleMatcher, split_domain_rule_expression};
 use crate::infra::clock::AppClock;
@@ -54,6 +56,7 @@ type MutationReply = oneshot::Sender<DnsResult<DynamicDomainMutation>>;
 enum WorkerCommand {
     Append {
         rules: Vec<String>,
+        default_kind: DynamicDomainRuleKind,
         wait: Option<MutationReply>,
     },
     Remove {
@@ -120,10 +123,11 @@ impl DynamicDomainSetBackend {
         // point the file itself is authoritative, including external edits that
         // become visible through explicit provider reload.
         let config = self.config.clone();
+        let tag = self.tag.clone();
         let (rules, snapshot) =
             spawn_isolated_build("dynamic_domain_set startup build", move || {
-                bootstrap_file_if_needed(&config)?;
-                let rules = read_rule_file(&config.path)?;
+                bootstrap_file_if_needed(&config, &tag)?;
+                let (rules, _) = read_rule_file(&config.path, &tag)?;
                 let snapshot = build_snapshot(&rules)?;
                 Ok((rules, snapshot))
             })
@@ -206,18 +210,21 @@ impl DynamicDomainSetBackend {
         raw_rules: Vec<String>,
         default_kind: DynamicDomainRuleKind,
     ) -> DnsResult<DynamicDomainMutation> {
-        let rules = canonicalize_rules(raw_rules, default_kind, "append")?;
-        if rules.is_empty() {
+        if raw_rules.is_empty() {
             return Ok(DynamicDomainMutation {
                 added: 0,
                 removed: 0,
                 total: self.current_total()?,
             });
         }
-        let queued = rules.len();
+        let queued = raw_rules.len();
         let total_hint = self.current_total()?.saturating_add(queued);
         let tx = self.sender()?;
-        match tx.try_send(WorkerCommand::Append { rules, wait: None }) {
+        match tx.try_send(WorkerCommand::Append {
+            rules: raw_rules,
+            default_kind,
+            wait: None,
+        }) {
             Ok(()) => {
                 // Async callers only receive an enqueue acknowledgement. The
                 // worker later computes the real added/total counts after it
@@ -241,8 +248,7 @@ impl DynamicDomainSetBackend {
         default_kind: DynamicDomainRuleKind,
         timeout_duration: Duration,
     ) -> DnsResult<DynamicDomainMutation> {
-        let rules = canonicalize_rules(raw_rules, default_kind, "append")?;
-        if rules.is_empty() {
+        if raw_rules.is_empty() {
             return Ok(DynamicDomainMutation {
                 added: 0,
                 removed: 0,
@@ -257,7 +263,8 @@ impl DynamicDomainSetBackend {
         let send_result = tokio::time::timeout(
             timeout_duration,
             tx.send(WorkerCommand::Append {
-                rules,
+                rules: raw_rules,
+                default_kind,
                 wait: Some(reply_tx),
             }),
         )
@@ -299,7 +306,13 @@ impl DynamicDomainSetBackend {
         raw_rules: Vec<String>,
         default_kind: DynamicDomainRuleKind,
     ) -> DnsResult<DynamicDomainMutation> {
-        let rules = canonicalize_rules(raw_rules, default_kind, "remove")?;
+        let rules = canonicalize_rules(
+            raw_rules,
+            default_kind,
+            "remove",
+            &self.tag,
+            InvalidRulePolicy::Reject,
+        )?;
         let (reply_tx, reply_rx) = oneshot::channel();
         self.sender()?
             .send(WorkerCommand::Remove {
@@ -405,7 +418,7 @@ impl DynamicDomainSetBackend {
     }
 }
 
-fn bootstrap_file_if_needed(config: &DynamicDomainSetConfig) -> DnsResult<()> {
+fn bootstrap_file_if_needed(config: &DynamicDomainSetConfig, tag: &str) -> DnsResult<()> {
     if config.path.exists() {
         return Ok(());
     }
@@ -418,6 +431,8 @@ fn bootstrap_file_if_needed(config: &DynamicDomainSetConfig) -> DnsResult<()> {
         config.bootstrap_rules.clone(),
         DynamicDomainRuleKind::Domain,
         "bootstrap_rules",
+        tag,
+        InvalidRulePolicy::Skip,
     )?;
     // Bootstrap writes canonical rules immediately so later API rewrites do
     // not have to preserve a separate "initial rules" concept.
@@ -650,13 +665,20 @@ impl DynamicDomainSetBackend {
 
     async fn reload_from_file(&self) -> DnsResult<DynamicDomainMutation> {
         let path = self.config.path.clone();
-        let (rules, snapshot) =
+        let tag = self.tag.clone();
+        let (rules, snapshot, skipped) =
             spawn_isolated_build("dynamic_domain_set reload build", move || {
-                let rules = read_rule_file(&path)?;
+                let (rules, skipped) = read_rule_file(&path, &tag)?;
                 let snapshot = build_snapshot(&rules)?;
-                Ok((rules, snapshot))
+                Ok((rules, snapshot, skipped))
             })
             .await?;
+        if skipped > 0 && rules.is_empty() && self.current_total()? > 0 {
+            return Err(DnsError::plugin(format!(
+                "dynamic_domain_set '{}' reload skipped all {skipped} invalid rules; keeping previous snapshot",
+                self.tag
+            )));
+        }
         let total = rules.len();
         self.install_compiled_rules(rules, snapshot)?;
         Ok(DynamicDomainMutation {
@@ -684,7 +706,19 @@ impl DynamicDomainSetBackend {
                         break;
                     };
                     match command {
-                        WorkerCommand::Append { rules, wait } => {
+                        WorkerCommand::Append { rules, default_kind, wait } => {
+                            // Validation is performed by the writer worker, so
+                            // learning never parses names or regexes on the DNS request path.
+                            let rules = match canonicalize_rules(rules, default_kind, "append", &self.tag, InvalidRulePolicy::Reject) {
+                                Ok(rules) => rules,
+                                Err(err) => {
+                                    warn!(plugin = %self.tag, error = %err, "dynamic_domain_set append rejected invalid rules");
+                                    if let Some(wait) = wait {
+                                        let _ = wait.send(Err(err));
+                                    }
+                                    continue;
+                                }
+                            };
                             let flush_now = wait.is_some();
                             match self.stage_new_rules(rules) {
                                 Ok(staged) if staged.rules.is_empty() => {

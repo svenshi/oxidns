@@ -12,6 +12,9 @@ import { zhCNDocs } from "./locales/zh-CN/docs";
 import { enUSWebui } from "./locales/en-US/webui";
 import { enUSPluginDefined } from "./locales/en-US/plugin-defined";
 import { enUSDocs } from "./locales/en-US/docs";
+import { ruRUWebui } from "./locales/ru-RU/webui";
+import { ruRUPluginDefined } from "./locales/ru-RU/plugin-defined";
+import { ruRUDocs } from "./locales/ru-RU/docs";
 
 export { LOCALES, WEBUI };
 export type { Locale, TranslationParams } from "./types";
@@ -19,9 +22,31 @@ export type { Locale, TranslationParams } from "./types";
 export const DEFAULT_LOCALE: Locale = "zh-CN";
 export const LOCALE_STORAGE_KEY = "oxidns.locale";
 
+const LOCALE_FALLBACKS: Record<Locale, Locale | null> = {
+  "zh-CN": null,
+  "en-US": "zh-CN",
+  "ru-RU": "en-US",
+};
+
+export function getLocaleFallbackChain(locale: Locale): Locale[] {
+  const chain: Locale[] = [];
+  let current: Locale | null = locale;
+  while (current && !chain.includes(current)) {
+    chain.push(current);
+    current = LOCALE_FALLBACKS[current];
+  }
+  return chain;
+}
+
+export function getNextLocale(locale: Locale): Locale {
+  const index = LOCALES.indexOf(locale);
+  return LOCALES[(index + 1) % LOCALES.length];
+}
+
 export const localeLabels: Record<Locale, string> = {
   "zh-CN": "简体中文",
   "en-US": "English",
+  "ru-RU": "Русский",
 };
 
 export const resources = {
@@ -34,6 +59,11 @@ export const resources = {
     webui: enUSWebui,
     plugin: enUSPluginDefined,
     docs: enUSDocs,
+  },
+  "ru-RU": {
+    webui: ruRUWebui,
+    plugin: ruRUPluginDefined,
+    docs: ruRUDocs,
   },
 } as const satisfies Record<
   Locale,
@@ -63,11 +93,12 @@ export function t(
   key: string,
   params?: TranslationParams,
 ): string {
-  const value =
-    lookup(resources[locale], key) ??
-    lookup(resources[DEFAULT_LOCALE], key) ??
-    key;
-  return interpolate(value, params);
+  let value: string | undefined;
+  for (const candidate of getLocaleFallbackChain(locale)) {
+    value = lookup(resources[candidate], key);
+    if (value !== undefined) break;
+  }
+  return interpolate(value ?? key, params);
 }
 
 export function getResourceValue(
@@ -75,10 +106,11 @@ export function getResourceValue(
   namespace: "webui" | "plugin" | "docs",
   path: string,
 ): string | undefined {
-  return (
-    lookup(resources[locale][namespace], path) ??
-    lookup(resources[DEFAULT_LOCALE][namespace], path)
-  );
+  for (const candidate of getLocaleFallbackChain(locale)) {
+    const value = lookup(resources[candidate][namespace], path);
+    if (value !== undefined) return value;
+  }
+  return undefined;
 }
 
 export function getAllResourceValues(

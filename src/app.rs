@@ -80,7 +80,11 @@ fn run_until_shutdown(start: StartConfig) -> Result<ShutdownSignal> {
 
 fn apply_working_dir_override(working_dir: Option<&std::path::PathBuf>) -> Result<()> {
     if let Some(working_dir) = working_dir {
-        std::env::set_current_dir(working_dir).map_err(|err| {
+        // Services installed by older versions pass `\\?\C:\...`. With that as
+        // the current directory, Windows reads the rooted path
+        // `/system/usr/share/zoneinfo/tzdata`, which jiff tries at startup, as
+        // a share on the host `system` and hangs on the network.
+        std::env::set_current_dir(dunce::simplified(working_dir)).map_err(|err| {
             DnsError::runtime(format!(
                 "Failed to switch working directory to {}: {}",
                 working_dir.display(),
@@ -267,8 +271,6 @@ async fn run_application(options: StartConfig, config: Config) -> Result<Shutdow
         let _ = shutdown_tx.send(wait_for_os_shutdown_signal().await);
     });
 
-    let (app_controller, mut control_rx) = AppController::new(options.config.clone());
-
     let worker_threads = config.runtime.effective_worker_threads();
     let options = options.clone();
 
@@ -280,6 +282,7 @@ async fn run_application(options: StartConfig, config: Config) -> Result<Shutdow
 
     let effective_log_level = log_config.level.clone();
     let _log_guard = logging::start_logging(log_config);
+    let (app_controller, mut control_rx) = AppController::new(options.config.clone());
     info!(
         config = %options.config.display(),
         plugins = config.plugins.len(),
@@ -287,6 +290,7 @@ async fn run_application(options: StartConfig, config: Config) -> Result<Shutdow
     );
     info!(
         tokio_worker_threads = worker_threads,
+        allocator = crate::infra::allocator::name(),
         "Tokio runtime configured"
     );
     if let Some(level) = options.log_level {

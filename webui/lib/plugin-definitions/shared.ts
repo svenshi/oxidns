@@ -5,6 +5,9 @@
 
 import type { PluginType } from "../types";
 
+// Match the comma and ASCII whitespace delimiters in the Rust rule parser.
+export const RULE_LIST_TOKEN = /[^, \t\n\f\r]+/g;
+
 /**
  * Declarative spec for a derived metric shown on the plugin card.
  * - latency: averages `{prefix}_latency_sum_ms / {prefix}_latency_count`
@@ -123,6 +126,8 @@ export interface ConfigField {
   valuePlaceholder?: string;
   item?: ConfigFieldChild;
   itemOptions?: ConfigFieldChild[];
+  /** Parse comma and whitespace-delimited rules within each YAML value. */
+  delimitedRuleList?: boolean;
   /** Render a finite array as direct multi-choice controls instead of add/remove rows. */
   arrayPresentation?: "checklist" | "weekday-chips" | "calendar-grid";
   /** Group two sibling time fields into one optional start/end range editor. */

@@ -14,6 +14,7 @@ import {
   DEFAULT_UPGRADE_CONFIG,
   type UpgradeApplyPhase,
   type UpgradeBundle,
+  type UpgradeTarget,
 } from "@/lib/update-store";
 import { stringifyOxiDnsConfig, type OxiDnsConfig } from "@/lib/oxidns-config";
 import { Badge } from "@/components/ui/badge";
@@ -506,8 +507,8 @@ export default function SettingsPage() {
     if (upgradeConfig.githubToken.trim()) {
       parts.push("--github-token", "<GITHUB_TOKEN>");
     }
-    if (upgradeConfig.allowPrerelease) {
-      parts.push("--allow-prerelease");
+    if (upgradeConfig.target === "nightly") {
+      parts.push("--target", upgradeConfig.target, "--allow-prerelease");
     }
     if (upgradeConfig.force) {
       parts.push("--force");
@@ -1860,6 +1861,31 @@ export default function SettingsPage() {
                     </div>
                   )}
 
+                  <div className="flex flex-wrap items-center gap-3">
+                    <FieldLabel htmlFor="upgrade-target">
+                      {t(WEBUI.settings.updateChannel)}
+                    </FieldLabel>
+                    <Select
+                      value={upgradeConfig.target}
+                      onValueChange={(target) =>
+                        setUpgradeConfig({ target: target as UpgradeTarget })
+                      }
+                      disabled={isChecking || isApplying}
+                    >
+                      <SelectTrigger id="upgrade-target" className="min-w-36">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="latest">
+                          {t(WEBUI.settings.stableChannel)}
+                        </SelectItem>
+                        <SelectItem value="nightly">
+                          {t(WEBUI.settings.nightlyChannel)}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
                   {backendSupportsUpgrade !== false && (
                     <div className="grid gap-4 sm:grid-cols-3">
                       <InfoTile
@@ -1890,15 +1916,10 @@ export default function SettingsPage() {
                   )}
 
                   {updateInfo?.updateAvailable && (
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2">
                       <div className="flex items-center gap-2 text-sm text-primary">
                         <ArrowUpCircle className="h-4 w-4 shrink-0" />
-                        <span>
-                          {t(WEBUI.settings.updateFoundMsg, {
-                            latest: updateInfo.latestVersion,
-                            current: updateInfo.currentVersion,
-                          })}
-                        </span>
+                        {t(WEBUI.settings.updateFoundMsg)}
                       </div>
                       <a
                         href={updateInfo.releaseUrl}
@@ -1914,9 +1935,7 @@ export default function SettingsPage() {
                   {updateInfo && !updateInfo.updateAvailable && (
                     <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
-                      {t(WEBUI.settings.alreadyLatest, {
-                        version: updateInfo.latestVersion,
-                      })}
+                      {t(WEBUI.settings.noNewerRelease)}
                     </div>
                   )}
 
@@ -1978,7 +1997,7 @@ export default function SettingsPage() {
                               upgradeConfig.force ? "warning" : "default"
                             }
                             onClick={() => void triggerUpgrade()}
-                            disabled={isApplying || isRestarting}
+                            disabled={isChecking || isApplying || isRestarting}
                           >
                             {isApplying ? (
                               <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
@@ -2166,22 +2185,6 @@ export default function SettingsPage() {
                       <div className="flex items-center justify-between gap-4">
                         <div>
                           <p className="text-sm font-medium">
-                            {t(WEBUI.settings.allowPrerelease)}
-                          </p>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {t(WEBUI.settings.allowPrereleaseDesc)}
-                          </p>
-                        </div>
-                        <Switch
-                          checked={upgradeConfig.allowPrerelease}
-                          onCheckedChange={(v) =>
-                            setUpgradeConfig({ allowPrerelease: v })
-                          }
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <p className="text-sm font-medium">
                             {t(WEBUI.settings.cleanupAfterUpgrade)}
                           </p>
                           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -2240,7 +2243,7 @@ export default function SettingsPage() {
                       {t(WEBUI.settings.cliCommandDesc)}
                     </p>
                     <div className="flex items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2">
-                      <code className="flex-1 truncate font-mono text-xs">
+                      <code className="min-w-0 flex-1 font-mono text-xs wrap-anywhere">
                         {buildUpgradeCliCommand()}
                       </code>
                       <Button
@@ -2274,7 +2277,7 @@ function InfoTile({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0 rounded-lg border px-3 py-2">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 truncate font-mono text-sm font-semibold">
+      <div className="mt-1 font-mono text-sm font-semibold wrap-anywhere">
         {value}
       </div>
     </div>

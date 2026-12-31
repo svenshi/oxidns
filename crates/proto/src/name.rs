@@ -16,10 +16,10 @@ use crate::core::error::{DnsError, Result};
 const MAX_NAME_WIRE_OCTETS: usize = 255;
 const MAX_COMPRESSION_POINTERS: usize = (MAX_NAME_WIRE_OCTETS + 1).div_ceil(2) - 2;
 
-type WireBuf = SmallVec<[u8; 96]>;
-type CanonicalFqdnBuf = SmallVec<[u8; 128]>;
-type FqdnLabelOffsets = SmallVec<[u16; 8]>;
-type WireLabelOffsets = SmallVec<[u8; 8]>;
+type WireBuf = SmallVec<u8, 96>;
+type CanonicalFqdnBuf = SmallVec<u8, 128>;
+type FqdnLabelOffsets = SmallVec<u16, 8>;
+type WireLabelOffsets = SmallVec<u8, 8>;
 
 const fn build_special_table() -> [bool; 256] {
     let mut table = [false; 256];
@@ -498,7 +498,7 @@ impl Name {
                         return Err(DnsError::protocol("dns name label exceeds packet length"));
                     }
                     let label = unsafe { packet.get_unchecked(label_start..label_end) };
-                    wire.extend_from_slice(label);
+                    wire.extend(label);
 
                     cursor = label_end;
                 }
@@ -611,7 +611,7 @@ fn append_presentation_octet_unchecked(out: &mut CanonicalFqdnBuf, byte: u8) {
         }
     } else {
         let escaped = unsafe { DECIMAL_ESCAPE_TABLE.get_unchecked(byte as usize) };
-        out.extend_from_slice(escaped);
+        out.extend(escaped);
     }
 }
 

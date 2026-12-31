@@ -87,6 +87,7 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - 运行影响：
   - 只检查响应中的 CNAME 目标。
   - 任一 CNAME 目标命中时返回 `true`。
+  - 无效域名表达式会汇总告警并跳过。如果没有有效规则或 provider 命中，matcher 返回 `false`。规则文件支持独立注释行；请将说明放在规则之外。
 
 ### quick setup
 

@@ -26,7 +26,21 @@ sudo oxidns upgrade apply
 sudo oxidns upgrade apply --no-restart
 ```
 
-Common arguments:
+### Check and install Nightly
+
+The default target, `latest`, selects the latest stable release. Specify `--target nightly --allow-prerelease` on each Nightly command. With `--allow-prerelease` alone, the target remains `latest`.
+
+```bash
+oxidns upgrade check --target nightly --allow-prerelease
+oxidns upgrade download --target nightly --allow-prerelease
+oxidns upgrade apply --target nightly --allow-prerelease
+```
+
+`check` reads the build version from the release title, for example `1.8.0-nightly.20261228+gd9e2fb36`. Use `download` to save the archive. Running `apply` directly checks the version, downloads the archive, and installs the update.
+
+To return to stable releases, run `oxidns upgrade check --target latest` first. If the stable release is newer, run `oxidns upgrade apply --target latest`. If it is older, add `--force` only when you intend to downgrade. For the WebUI, see [Choose an update channel](../webui.md#choose-an-update-channel).
+
+## Common arguments
 
 - `--target <TAG|latest>`
   - Release tag or `latest`.

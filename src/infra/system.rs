@@ -27,6 +27,20 @@ pub fn unix_timestamp() -> u64 {
     AppClock::now_timestamp()
 }
 
+/// Ask the global allocator to return freed heap pages to the OS right away.
+///
+/// Called after a manual cache flush. Periodic cleanup relies on the
+/// allocator's own purging instead.
+#[inline]
+pub fn reclaim_memory() {
+    #[cfg(all(
+        not(target_env = "msvc"),
+        target_pointer_width = "64",
+        not(feature = "hotpath-alloc")
+    ))]
+    crate::infra::allocator::reclaim_memory();
+}
+
 /// Resolve the system timezone, including OpenWrt's POSIX `/etc/TZ` file.
 ///
 /// An explicit `TZ` environment variable and the platform's native timezone
@@ -168,11 +182,11 @@ where
 
 /// Parse a file-size string such as `1k`, `2m`, or `3g`.
 ///
-/// Supported suffixes use binary multiples:
-/// - `k` / `kb`
-/// - `m` / `mb`
-/// - `g` / `gb`
-/// - `t` / `tb`
+/// Supported suffixes are case-insensitive and use binary multiples:
+/// - `k` / `kb` / `kib`
+/// - `m` / `mb` / `mib`
+/// - `g` / `gb` / `gib`
+/// - `t` / `tb` / `tib`
 ///
 /// A plain integer is interpreted as raw bytes.
 pub fn parse_byte_size(raw: &str) -> Result<u64, String> {
@@ -197,10 +211,10 @@ pub fn parse_byte_size(raw: &str) -> Result<u64, String> {
     let unit = raw[unit_start..].trim().to_ascii_lowercase();
 
     let multiplier = match unit.as_str() {
-        "k" | "kb" => KIB,
-        "m" | "mb" => MIB,
-        "g" | "gb" => GIB,
-        "t" | "tb" => TIB,
+        "k" | "kb" | "kib" => KIB,
+        "m" | "mb" | "mib" => MIB,
+        "g" | "gb" | "gib" => GIB,
+        "t" | "tb" | "tib" => TIB,
         _ => {
             return Err(format!(
                 "unsupported byte size unit '{}' in '{}'",
@@ -321,6 +335,8 @@ mod tests {
         assert_eq!(parse_byte_size("1k").unwrap(), KIB);
         assert_eq!(parse_byte_size("2M").unwrap(), 2 * MIB);
         assert_eq!(parse_byte_size("3gb").unwrap(), 3 * GIB);
+        assert_eq!(parse_byte_size("128KiB").unwrap(), 128 * KIB);
+        assert_eq!(parse_byte_size("1 MiB").unwrap(), MIB);
         assert!(parse_byte_size("5p").is_err());
         assert!(parse_byte_size("fuck").is_err());
     }

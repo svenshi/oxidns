@@ -27,14 +27,16 @@ Debian 包默认服务使用 `-c /etc/oxidns/config.yaml -d /var/lib/oxidns`。�
 
 只有从源码构建、二次开发 WebUI，或需要自行发布静态文件到 nginx/caddy 时，才需要手动构建 WebUI。
 
-## 社区 WebUI
+## 选择更新渠道
 
-除了内置 WebUI，也推荐体验社区开发者独立维护、基于 OxiDNS 管理 API 的界面：
+打开「系统配置 → 软件升级 → 更新渠道」。默认选择「正式版」。选择「Nightly（每日构建）」后，WebUI 会检查最新开发分支的预发布版本。渠道保存在当前浏览器中。即使旧版已开启「允许预发布版本」，也需要手动选择 Nightly。
 
-- [YoPilot](https://github.com/yyhoworks/YoPilot)：由 yyhoworks 开发的中文管理前端，提供解析拓扑、插件配置和双皮肤界面。
-- [OxiDNS Dashboard](https://github.com/Luke-Lab666/oxidns-dashboard)：由 Luke-Lab666 开发的轻量管理面板，构建为单个 HTML 文件，支持多种主题、查询日志和配置管理。
+1. 切换渠道会清除上一渠道的检查结果。开启「自动检查更新」时，WebUI 会立即查询新渠道。关闭时，点击「检查更新」。
+2. 核对「当前版本」和「最新版本」。发现新版本后，点击「立即升级」安装。需要在终端操作时，可以复制页面底部的「等效 CLI 命令」。
+3. 要切回正式版，选择「正式版」并检查更新。如果正式版早于当前 Nightly，普通升级会跳过安装。要立即安装较早的正式版，开启「强制升级」开关，再点击同名按钮。
 
-感谢社区开发者的贡献！部署方法和适配版本请参阅各项目说明。
+在线升级需要后端启用 `plugin-upgrade`，官方 `standard` 和 `full` 包均包含该功能。WebUI 的渠道选择只影响当前浏览器发起的检查和升级。终端中的每次调用都要单独指定目标版本。详见[升级命令](cli/upgrade.md)。
+
 
 ## 手动构建 WebUI
 
