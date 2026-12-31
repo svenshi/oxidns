@@ -26,6 +26,7 @@ use bytes::Bytes;
 use http::{Request, StatusCode};
 use serde::Deserialize;
 
+use crate::api::query::visit_query_params;
 use crate::api::{ApiHandler, simple_response};
 use crate::config::types::PluginConfig;
 use crate::core::context::DnsContext;
@@ -340,7 +341,15 @@ struct ReverseLookupQueryHandler {
 #[async_trait]
 impl ApiHandler for ReverseLookupQueryHandler {
     async fn handle(&self, request: Request<Bytes>) -> crate::api::ApiResponse {
-        let Some(raw_ip) = get_single_query_value(request.uri().query(), "ip") else {
+        let mut raw_ip = None;
+        // The callback never fails.
+        let _ = visit_query_params(request.uri().query(), |name, value| {
+            if name == "ip" && !value.is_empty() && raw_ip.is_none() {
+                raw_ip = Some(value.to_string());
+            }
+            Ok(())
+        });
+        let Some(raw_ip) = raw_ip else {
             return simple_response(
                 StatusCode::BAD_REQUEST,
                 Bytes::from("missing required query parameter: ip"),
@@ -365,17 +374,6 @@ impl ApiHandler for ReverseLookupQueryHandler {
             Bytes::from(format_fqdn(&entry.value.domain)),
         )
     }
-}
-
-fn get_single_query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
-    let query = query?;
-    query.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=')?;
-        if name != key || value.is_empty() {
-            return None;
-        }
-        Some(value)
-    })
 }
 
 fn format_fqdn(name: &Name) -> String {
@@ -535,6 +533,38 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(body, Bytes::from_static(b"dns.google."));
+    }
+
+    #[tokio::test]
+    async fn test_reverse_lookup_query_api_decodes_the_ip() {
+        AppClock::start();
+        let cache = TtlCache::with_capacity(8);
+        let now = AppClock::elapsed_millis();
+        cache.insert_or_update(
+            "2001:db8::1".parse::<IpAddr>().unwrap(),
+            Arc::new(CacheEntry {
+                domain: Name::from_ascii("host.example.").unwrap(),
+            }),
+            now,
+            now + 60_000,
+        );
+        let handler = ReverseLookupQueryHandler { cache };
+
+        for ip in ["2001:db8::1", "2001%3Adb8%3A%3A1"] {
+            let response = handler
+                .handle(
+                    Request::builder()
+                        .method(Method::GET)
+                        .uri(format!("/plugins/reverse_lookup?ip={ip}"))
+                        .body(Bytes::new())
+                        .expect("request should build"),
+                )
+                .await;
+
+            assert_eq!(response.status(), StatusCode::OK, "{ip}");
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, Bytes::from_static(b"host.example."), "{ip}");
+        }
     }
 
     #[tokio::test]
