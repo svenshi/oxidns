@@ -123,7 +123,7 @@ export interface CronJobRunResponse {
 
 export type CronJobRunTrigger = "manual" | "schedule" | "interval";
 export type CronCurrentRunStatus = "pending" | "running";
-export type CronManualRunStatus =
+export type CronRunStatus =
   | "completed"
   | "completed_with_errors"
   | "failed"
@@ -136,16 +136,17 @@ export interface CronCurrentRun {
   started_at_ms: number;
 }
 
-export interface CronManualRunResult {
+export interface CronRunResult {
   run_id: number;
-  status: CronManualRunStatus;
+  status: CronRunStatus;
   executor_error_count: number;
   completed_at_ms: number;
 }
 
 export interface CronJobRunSnapshot {
   current_run: CronCurrentRun | null;
-  last_manual_run: CronManualRunResult | null;
+  last_manual_run: CronRunResult | null;
+  last_scheduled_run: CronRunResult | null;
 }
 
 export interface CronJobsStatusResponse {

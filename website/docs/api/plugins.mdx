@@ -96,7 +96,13 @@ WebUI 支持勾选、全选已加载条目以及显式选择全部筛选结果�
         "status": "running",
         "started_at_ms": 1780000000000
       },
-      "last_manual_run": null
+      "last_manual_run": null,
+      "last_scheduled_run": {
+        "run_id": 11,
+        "status": "completed",
+        "executor_error_count": 0,
+        "completed_at_ms": 1779990000000
+      }
     },
     "cleanup": {
       "current_run": null,
@@ -105,15 +111,17 @@ WebUI 支持勾选、全选已加载条目以及显式选择全部筛选结果�
         "status": "completed_with_errors",
         "executor_error_count": 2,
         "completed_at_ms": 1780000001000
-      }
+      },
+      "last_scheduled_run": null
     }
   }
 }
 ```
 
 - `current_run.trigger` 为 `manual`、`schedule` 或 `interval`，`status` 为 `pending` 或 `running`。
-- `last_manual_run.status` 为 `completed`、`completed_with_errors`、`failed` 或 `cancelled`；正常返回错误的 executor 会计入 `executor_error_count`，但不会阻止后续 executor。
-- 时间字段都是 Unix 毫秒。接口只保留当前运行和最近一次手动结果，不提供历史、日志内容、结果详情或停止能力。
+- `last_manual_run` 是最近一次手动运行的结果，`last_scheduled_run` 是最近一次由 `schedule` 或 `interval` 触发的运行结果；对应类型尚未结束过任何一次运行时为 `null`。
+- 两者的 `status` 为 `completed`、`completed_with_errors`、`failed` 或 `cancelled`；正常返回错误的 executor 会计入 `executor_error_count`，但不会阻止后续 executor。
+- 时间字段都是 Unix 毫秒。接口只保留当前运行以及最近一次手动和定时结果，不提供历史、日志内容、结果详情或停止能力。
 
 WebUI 会在当前配置版本已经运行时显示“手动运行”按钮，并每 2 秒批量同步真实状态。编辑配置或保存后尚未应用时按钮隐藏；重新打开详情不会重放已经结束的旧结果。
 

@@ -101,7 +101,13 @@ Returns lightweight status for every job in the active cron runtime, keyed by jo
         "status": "running",
         "started_at_ms": 1780000000000
       },
-      "last_manual_run": null
+      "last_manual_run": null,
+      "last_scheduled_run": {
+        "run_id": 11,
+        "status": "completed",
+        "executor_error_count": 0,
+        "completed_at_ms": 1779990000000
+      }
     },
     "cleanup": {
       "current_run": null,
@@ -110,15 +116,17 @@ Returns lightweight status for every job in the active cron runtime, keyed by jo
         "status": "completed_with_errors",
         "executor_error_count": 2,
         "completed_at_ms": 1780000001000
-      }
+      },
+      "last_scheduled_run": null
     }
   }
 }
 ```
 
 - `current_run.trigger` is `manual`, `schedule`, or `interval`; its `status` is `pending` or `running`.
-- `last_manual_run.status` is `completed`, `completed_with_errors`, `failed`, or `cancelled`. Executor errors increment `executor_error_count` without stopping later executors.
-- Timestamps are Unix milliseconds. The API retains only the current run and latest manual result; it does not expose history, log content, result details, or a stop action.
+- `last_manual_run` is the result of the latest manual run and `last_scheduled_run` that of the latest run started by `schedule` or `interval`. Each is `null` until a run of its kind has ended.
+- Their `status` is `completed`, `completed_with_errors`, `failed`, or `cancelled`. Executor errors increment `executor_error_count` without stopping later executors.
+- Timestamps are Unix milliseconds. The API retains only the current run and the latest manual and scheduled results; it does not expose history, log content, result details, or a stop action.
 
 The WebUI shows **Run now** only when the displayed config version is active and batch-syncs real status every two seconds. The action is hidden while editing or after saving an unapplied version, and reopening the detail view does not replay old terminal results.
 

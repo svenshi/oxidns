@@ -129,7 +129,7 @@ enum CronCurrentRunStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum CronManualRunStatus {
+enum CronRunStatus {
     Completed,
     CompletedWithErrors,
     Failed,
@@ -145,9 +145,9 @@ struct CronCurrentRun {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct CronManualRunResult {
+struct CronRunResult {
     run_id: u64,
-    status: CronManualRunStatus,
+    status: CronRunStatus,
     executor_error_count: u64,
     completed_at_ms: u64,
 }
@@ -155,7 +155,8 @@ struct CronManualRunResult {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 struct CronJobRunSnapshot {
     current_run: Option<CronCurrentRun>,
-    last_manual_run: Option<CronManualRunResult>,
+    last_manual_run: Option<CronRunResult>,
+    last_scheduled_run: Option<CronRunResult>,
 }
 
 #[derive(Debug, Default)]
@@ -226,14 +227,14 @@ impl CronRunGuard {
 
     fn complete(&mut self) {
         let status = if self.executor_error_count == 0 {
-            CronManualRunStatus::Completed
+            CronRunStatus::Completed
         } else {
-            CronManualRunStatus::CompletedWithErrors
+            CronRunStatus::CompletedWithErrors
         };
         self.finish(status);
     }
 
-    fn finish(&mut self, status: CronManualRunStatus) {
+    fn finish(&mut self, status: CronRunStatus) {
         if self.finished {
             return;
         }
@@ -246,13 +247,17 @@ impl CronRunGuard {
                 return;
             }
             snapshot.current_run = None;
-            if self.trigger == CronRunTrigger::Manual {
-                snapshot.last_manual_run = Some(CronManualRunResult {
-                    run_id: self.run_id,
-                    status,
-                    executor_error_count: self.executor_error_count,
-                    completed_at_ms: AppClock::now_timestamp(),
-                });
+            let result = Some(CronRunResult {
+                run_id: self.run_id,
+                status,
+                executor_error_count: self.executor_error_count,
+                completed_at_ms: AppClock::now_timestamp(),
+            });
+            match self.trigger {
+                CronRunTrigger::Manual => snapshot.last_manual_run = result,
+                CronRunTrigger::Schedule | CronRunTrigger::Interval => {
+                    snapshot.last_scheduled_run = result;
+                }
             }
         });
         self.finished = true;
@@ -265,9 +270,9 @@ impl Drop for CronRunGuard {
             return;
         }
         let status = if std::thread::panicking() {
-            CronManualRunStatus::Failed
+            CronRunStatus::Failed
         } else {
-            CronManualRunStatus::Cancelled
+            CronRunStatus::Cancelled
         };
         self.finish(status);
     }
@@ -1128,12 +1133,12 @@ jobs:
         assert!(snapshot.current_run.is_none());
         let result = snapshot.last_manual_run.unwrap();
         assert_eq!(result.run_id, 7);
-        assert_eq!(result.status, CronManualRunStatus::Cancelled);
+        assert_eq!(result.status, CronRunStatus::Cancelled);
         assert_eq!(result.executor_error_count, 0);
     }
 
     #[test]
-    fn test_run_guard_records_panics_as_failed_and_ignores_scheduled_results() {
+    fn test_run_guard_records_panics_as_failed() {
         AppClock::start();
         let manual_state = Arc::new(CronJobRunState::default());
         let panic_state = manual_state.clone();
@@ -1149,20 +1154,46 @@ jobs:
         }));
         assert!(panic_result.is_err());
         let result = manual_state.snapshot().last_manual_run.unwrap();
-        assert_eq!(result.status, CronManualRunStatus::Failed);
+        assert_eq!(result.status, CronRunStatus::Failed);
+    }
 
-        let scheduled_state = Arc::new(CronJobRunState::default());
-        let context = TaskRunContext {
-            run_id: 3,
-            trigger: TaskTriggerKind::Scheduled,
-            scheduled_at_unix_ms: 0,
-        };
-        let guard = scheduled_state.begin(context, CronRunTrigger::Schedule);
-        guard.mark_running();
-        drop(guard);
-        let snapshot = scheduled_state.snapshot();
-        assert!(snapshot.current_run.is_none());
-        assert!(snapshot.last_manual_run.is_none());
+    #[test]
+    fn test_run_guard_keeps_scheduled_and_manual_results_apart() {
+        AppClock::start();
+        for scheduled in [CronRunTrigger::Schedule, CronRunTrigger::Interval] {
+            let state = Arc::new(CronJobRunState::default());
+            let begin = |run_id, trigger| {
+                let context = TaskRunContext {
+                    run_id,
+                    trigger,
+                    scheduled_at_unix_ms: 0,
+                };
+                state.begin(context, scheduled)
+            };
+
+            let mut guard = begin(1, TaskTriggerKind::Scheduled);
+            guard.record_executor_error();
+            guard.complete();
+            let snapshot = state.snapshot();
+            assert!(snapshot.current_run.is_none());
+            assert!(snapshot.last_manual_run.is_none());
+            let first = snapshot.last_scheduled_run.unwrap();
+            assert_eq!(first.run_id, 1);
+            assert_eq!(first.status, CronRunStatus::CompletedWithErrors);
+            assert_eq!(first.executor_error_count, 1);
+
+            begin(2, TaskTriggerKind::Manual).complete();
+            let snapshot = state.snapshot();
+            assert_eq!(snapshot.last_manual_run.unwrap().run_id, 2);
+            assert_eq!(snapshot.last_scheduled_run, Some(first));
+
+            drop(begin(3, TaskTriggerKind::Scheduled));
+            let snapshot = state.snapshot();
+            assert_eq!(snapshot.last_manual_run.unwrap().run_id, 2);
+            let latest = snapshot.last_scheduled_run.unwrap();
+            assert_eq!(latest.run_id, 3);
+            assert_eq!(latest.status, CronRunStatus::Cancelled);
+        }
     }
 
     #[tokio::test]
@@ -1213,7 +1244,7 @@ jobs:
             .last_manual_run
             .expect("manual result should be retained");
         assert_eq!(result.run_id, 1);
-        assert_eq!(result.status, CronManualRunStatus::CompletedWithErrors);
+        assert_eq!(result.status, CronRunStatus::CompletedWithErrors);
         assert_eq!(result.executor_error_count, 1);
     }
 

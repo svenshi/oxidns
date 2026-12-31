@@ -7,7 +7,7 @@ import type { PluginAppliedStatus } from "@/hooks/use-plugin-applied";
 import type {
   CronCurrentRun,
   CronJobRunSnapshot,
-  CronManualRunStatus,
+  CronRunStatus,
 } from "@/lib/oxidns-api";
 
 export const CRON_STATUS_POLL_INTERVAL_MS = 2000;
@@ -29,7 +29,7 @@ export interface CronManualRunView {
 
 export interface CronManualRunEffect {
   jobName: string;
-  type: Exclude<CronManualRunStatus, "completed"> | "lost";
+  type: Exclude<CronRunStatus, "completed"> | "lost";
   executorErrorCount: number;
 }
 
@@ -239,6 +239,7 @@ export function reconcileCronManualRunViews(
     const snapshot = snapshots[jobName] ?? {
       current_run: null,
       last_manual_run: null,
+      last_scheduled_run: null,
     };
     const prior = previous[jobName] ?? emptyCronManualRunView();
     const next: CronManualRunView = {
