@@ -74,29 +74,6 @@ Provides a high-performance domain rule set that can be referenced by plugins su
   - File contents are re-read during initialization or `reload_provider` and compiled into the current provider's local matcher.
   - Invalid rules are skipped. If invalid rules leave a reload with no usable local rules, a previous non-empty local snapshot is retained and reload reports failure. An intentionally empty file can still clear the local snapshot.
 
-#### `file_format`
-
-- Type: `string`; Required: no; Default: `rules`
-- Purpose: Chooses the format of every file in `files`. `exps` are always domain expressions.
-- Values:
-  - `rules`: one domain expression per line.
-  - `hosts`: standard hosts lines, `<IP> <hostname> [aliases...]`. A hostname matches only itself.
-  - `hosts_suffix`: standard hosts lines too, but subdomains match as well.
-- Notes on the hosts formats:
-  - The IP address is ignored, and everything after `#` is a comment.
-  - Names without a dot and names that are IP addresses are ignored, such as `localhost`, `broadcasthost`, and `0.0.0.0`.
-  - Lines that do not start with an IP address are skipped with summarized warnings.
-- Example: use a public hosts blocklist as it is, with no conversion.
-
-```yaml
-- tag: block_hosts
-  type: domain_set
-  args:
-    files:
-      - "/etc/oxidns/StevenBlack-hosts.txt"
-    file_format: hosts_suffix
-```
-
 #### `sets`
 
 - Type: `array`; Required: no; Default: empty array
@@ -339,6 +316,75 @@ Combine geosite data with local rules behind one reusable entrypoint:
 - Startup and provider reload fail when the requested selectors match no entry or produce no rules. Use `oxidns export-dat --kind geosite --selector <selector>` first to verify a selector against the data file.
 
 </Admonition>
+
+---
+
+## `hosts_set`
+
+<PluginAvailability from="minimal" />
+
+### Purpose
+
+Reads files in standard hosts format and compiles their hostnames into a reusable domain rule set. Public hosts blocklists can be used as they are, with no conversion.
+
+To return static answers from a hosts file, use the [`hosts`](../executor/resolution.mdx#hosts) executor.
+
+### Configuration Example
+
+```yaml
+- tag: block_hosts
+  type: hosts_set
+  args:
+    files:
+      - "/etc/oxidns/StevenBlack-hosts.txt"
+    mode: suffix
+```
+
+### Options
+
+#### `files`
+
+- Type: `array`; Required: yes
+- Purpose: Specifies the files in hosts format.
+- File requirements:
+  - Each line is `<IP> <hostname> [aliases...]`, and everything after `#` is a comment.
+  - The IP address, IPv4 or IPv6, is ignored.
+  - Names without a dot and names that are IP addresses are ignored, such as `localhost`, `broadcasthost`, and `0.0.0.0`.
+- Runtime impact:
+  - File contents are re-read during initialization or `reload_provider`.
+  - Lines that do not start with an IP address and invalid hostnames are skipped with summarized warnings. If that leaves a reload with no usable hostname, a previous non-empty snapshot is retained and reload reports failure. An intentionally empty file can still clear the snapshot.
+
+#### `mode`
+
+- Type: `string`; Required: no; Default: `exact`
+- Purpose: Chooses what a hostname matches.
+- Values:
+  - `exact`: only the hostname itself.
+  - `suffix`: its subdomains as well.
+
+### Composition Example
+
+Block the domains of a list, except a few that it should not contain:
+
+```yaml
+plugins:
+  - tag: block_hosts
+    type: hosts_set
+    args:
+      files: ["/etc/oxidns/StevenBlack-hosts.txt"]
+      mode: suffix
+
+  - tag: allow
+    type: domain_set
+    args:
+      exps: ["domain:safe.example.com"]
+
+  - tag: main
+    type: sequence
+    args:
+      - matches: ["qname $block_hosts", "!qname $allow"]
+        exec: "black_hole 0.0.0.0 ::"
+```
 
 ---
 

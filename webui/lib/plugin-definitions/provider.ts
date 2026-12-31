@@ -28,18 +28,6 @@ export const providerPluginDefinitions: PluginKindDefinition[] = [
         false,
         "指定外部规则文件路径列表。",
       ),
-      {
-        key: "file_format",
-        description: "选择 files 的格式：域名表达式或标准 hosts。",
-        label: "文件格式",
-        type: "select",
-        default: "rules",
-        options: [
-          { label: "域名表达式", value: "rules" },
-          { label: "标准 hosts（精确匹配）", value: "hosts" },
-          { label: "标准 hosts（含子域名）", value: "hosts_suffix" },
-        ],
-      },
       stringArrayField(
         "sets",
         "下游 Provider",
@@ -126,6 +114,33 @@ export const providerPluginDefinitions: PluginKindDefinition[] = [
         false,
         "按 code 提取部分规则，也支持 code@attribute 语法按 attribute 进一步过滤。",
       ),
+    ],
+  },
+  {
+    kind: "hosts_set",
+    type: "provider",
+    name: "Hosts Set",
+    description: "从标准 hosts 文件加载域名规则集合",
+    icon: "List",
+    configSchema: [
+      stringArrayField(
+        "files",
+        "hosts 文件",
+        "/etc/oxidns/hosts.txt",
+        true,
+        "指定标准 hosts 格式文件路径列表。",
+      ),
+      {
+        key: "mode",
+        description: "选择主机名的匹配方式：精确匹配或包含子域名。",
+        label: "匹配方式",
+        type: "select",
+        default: "exact",
+        options: [
+          { label: "精确匹配", value: "exact" },
+          { label: "包含子域名", value: "suffix" },
+        ],
+      },
     ],
   },
   {

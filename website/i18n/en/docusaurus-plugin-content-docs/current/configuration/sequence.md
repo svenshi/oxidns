@@ -54,6 +54,7 @@ Current main provider types:
 - `ip_set`
 - `geoip`
 - `geosite`
+- `hosts_set`
 - `adguard_rule`
 
 ## The `sequence` Orchestration Model

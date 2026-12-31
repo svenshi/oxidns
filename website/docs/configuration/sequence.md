@@ -54,6 +54,7 @@ title: 执行链与控制流
 - `ip_set`
 - `geoip`
 - `geosite`
+- `hosts_set`
 - `adguard_rule`
 
 ## sequence 编排模型

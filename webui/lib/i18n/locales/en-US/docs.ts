@@ -678,8 +678,6 @@ export const enUSDocs = {
     exps: "- Type: `array`; Required: No; Default: empty array\n- Function: Define a list of inline domain name expressions.\n- Support content:\n  - `full:`\n  - `domain:`\n  - `keyword:`\n  - `regexp:`\n  - Unprefixed domain name (processed by `domain:`)\n- Operational impact:\n  - Compiled during the initialization phase into a set of rules that can be directly matched.\n  - Invalid domain rules are skipped with summarized warnings.",
     files:
       "- Type: `array`; Required: No; Default: empty array\n- Function: Specify the path list of external rule files.\n- Documentation requirements:\n  - One rule per line.\n  - Blank lines and comment lines are ignored.\n- Operational impact:\n  - The file contents will be re-read during initialization or `reload_provider`, and compiled into the current provider's local matcher.\n  - Invalid domain rules are skipped; if all rules are invalid, reload retains the previous non-empty snapshot.",
-    file_format:
-      "- Type: `string`; Required: No; Default: `rules`\n- Function: Choose the format of `files`.\n- Values:\n  - `rules`: one domain expression per line.\n  - `hosts`: standard hosts lines, `<IP> <hostname> [aliases...]`; a hostname matches only itself.\n  - `hosts_suffix`: the same, and subdomains match too.\n- Note: The hosts formats ignore the IP address, accept `#` comments after an entry and skip names without a dot, such as `localhost`. `exps` are always domain expressions.",
     sets: "- Type: `array`; Required: No; Default: empty array\n- Function: Reference other providers with domain name matching capabilities.\n- Constraints:\n  - Allows to reference any provider with domain name matching capabilities, such as `domain_set`, `geosite`, `adguard_rule`.\n- Operational impact:\n  - The current provider only saves the stable handle of the referenced provider and does not copy its rules.\n  - After the downstream provider is reloaded separately, the current `domain_set` can see the new results without reloading.",
   },
   dynamic_domain_set: {
@@ -697,6 +695,11 @@ export const enUSDocs = {
     file: "- Type: `string`; Required: Yes\n- Function: Specify the `geosite.dat` file path.",
     selectors:
       "- Type: `array`; Required: No; Default: empty array\n- Function: Extract some rules by code, and also support `code@attribute` syntax to further filter by attribute.\n- Behavior:\n  - Case-insensitive exact matches.\n  - Union of multiple selectors.\n  - When not set or empty array, loads the union of all rules for the entire dat file.\n  - For example, `category-games@cn` means to extract only the rules with `cn` attribute in `category-games`.",
+  },
+  hosts_set: {
+    files:
+      "- Type: `array`; Required: Yes\n- Function: Specify the files in hosts format.\n- File requirements:\n  - Each line is `<IP> <hostname> [aliases...]`, and everything after `#` is a comment.\n  - The IP address is ignored.\n  - Names without a dot and names that are IP addresses are ignored, such as `localhost` and `0.0.0.0`.\n- Operational impact:\n  - The files are re-read during initialization or `reload_provider`.\n  - Lines that do not start with an IP address and invalid hostnames are skipped with summarized warnings; if that leaves no usable hostname, reload retains the previous non-empty snapshot.",
+    mode: "- Type: `string`; Required: No; Default: `exact`\n- Function: Choose what a hostname matches.\n- Values:\n  - `exact`: only the hostname itself.\n  - `suffix`: its subdomains as well.",
   },
   adguard_rule: {
     rules:

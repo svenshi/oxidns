@@ -3444,6 +3444,65 @@ plugins:
     Ok(())
 }
 
+#[tokio::test]
+async fn test_hosts_set_drives_matchers_and_composes_into_domain_set() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let hosts = dir.path().join("hosts");
+    std::fs::write(&hosts, "127.0.0.1 localhost\n0.0.0.0 ads.example\n")?;
+    let yaml = format!(
+        r#"
+log:
+  level: info
+plugins:
+  - tag: block_hosts
+    type: hosts_set
+    args:
+      files: ['{}']
+      mode: suffix
+  - tag: allow
+    type: domain_set
+    args:
+      exps: ["domain:safe.ads.example"]
+  - tag: combined
+    type: domain_set
+    args:
+      sets: [block_hosts]
+  - tag: qname_match
+    type: qname
+    args: ["$combined"]
+  - tag: main
+    type: sequence
+    args:
+      - matches: ["qname $block_hosts", "!qname $allow"]
+        exec: "black_hole 0.0.0.0 ::"
+"#,
+        hosts.display()
+    );
+    let registry = plugin::init(parse_config(&yaml)?).await?;
+    let matcher = registry
+        .get_plugin("qname_match")
+        .expect("qname matcher should exist")
+        .to_matcher();
+    let main = registry
+        .get_plugin("main")
+        .expect("main sequence should exist")
+        .to_executor();
+
+    for (name, listed, blocked) in [
+        ("cdn.ads.example.", true, true),
+        ("safe.ads.example.", true, false),
+        ("localhost.", false, false),
+    ] {
+        let mut context = make_context(registry.clone(), name);
+        assert_eq!(matcher.is_match(&mut context), listed, "{name}");
+        main.execute(&mut context).await?;
+        assert_eq!(context.response().is_some(), blocked, "{name}");
+    }
+
+    registry.destroy().await;
+    Ok(())
+}
+
 #[cfg(feature = "provider-adguard-rule")]
 #[tokio::test]
 async fn test_domain_set_can_compose_adguard_rule_provider() -> Result<()> {

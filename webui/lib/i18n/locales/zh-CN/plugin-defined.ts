@@ -2648,15 +2648,6 @@ export const zhCNPluginDefined = {
           label: "输入值",
           example: "/etc/oxidns/domains.txt",
         },
-        file_format: {
-          label: "文件格式",
-          description: "选择 files 的格式：域名表达式或标准 hosts。",
-          options: {
-            rules: "域名表达式",
-            hosts: "标准 hosts（精确匹配）",
-            hosts_suffix: "标准 hosts（含子域名）",
-          },
-        },
         sets: {
           label: "下游 Provider",
           description: "引用其它具备域名匹配能力的 provider。",
@@ -2718,6 +2709,29 @@ export const zhCNPluginDefined = {
         "selectors[]": {
           label: "输入值",
           example: "cn",
+        },
+      },
+    },
+    hosts_set: {
+      name: "Hosts Set",
+      description: "从标准 hosts 文件加载域名规则集合",
+      fields: {
+        files: {
+          label: "hosts 文件",
+          description: "指定标准 hosts 格式文件路径列表。",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        "files[]": {
+          label: "输入值",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        mode: {
+          label: "匹配方式",
+          description: "选择主机名的匹配方式：精确匹配或包含子域名。",
+          options: {
+            exact: "精确匹配",
+            suffix: "包含子域名",
+          },
         },
       },
     },

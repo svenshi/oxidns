@@ -2883,16 +2883,6 @@ export const ruRUPluginDefined = {
           label: "Введите значение",
           example: "/etc/oxidns/domains.txt",
         },
-        file_format: {
-          label: "Формат файлов",
-          description:
-            "Формат файлов: выражения доменных имён или стандартный hosts.",
-          options: {
-            rules: "Выражения доменных имён",
-            hosts: "Стандартный hosts (точное совпадение)",
-            hosts_suffix: "Стандартный hosts (с поддоменами)",
-          },
-        },
         sets: {
           label: "Связанные провайдеры",
           description:
@@ -2960,6 +2950,31 @@ export const ruRUPluginDefined = {
         "selectors[]": {
           label: "Введите значение",
           example: "cn",
+        },
+      },
+    },
+    hosts_set: {
+      name: "Hosts Set",
+      description:
+        "Загружает набор правил доменных имён из стандартных файлов hosts",
+      fields: {
+        files: {
+          label: "Файлы hosts",
+          description: "Укажите файлы в стандартном формате hosts.",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        "files[]": {
+          label: "Введите значение",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        mode: {
+          label: "Режим совпадения",
+          description:
+            "Выберите, совпадает ли только само имя или также его поддомены.",
+          options: {
+            exact: "Точное совпадение",
+            suffix: "С поддоменами",
+          },
         },
       },
     },

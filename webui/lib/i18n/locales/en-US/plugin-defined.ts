@@ -2868,16 +2868,6 @@ export const enUSPluginDefined = {
           label: "Enter value",
           example: "/etc/oxidns/domains.txt",
         },
-        file_format: {
-          label: "File format",
-          description:
-            "Choose how files are read: as domain expressions or as standard hosts files.",
-          options: {
-            rules: "Domain expressions",
-            hosts: "Standard hosts (exact)",
-            hosts_suffix: "Standard hosts (with subdomains)",
-          },
-        },
         sets: {
           label: "Downstream Provider",
           description:
@@ -2945,6 +2935,30 @@ export const enUSPluginDefined = {
         "selectors[]": {
           label: "Enter value",
           example: "cn",
+        },
+      },
+    },
+    hosts_set: {
+      name: "Hosts Set",
+      description: "Load a domain rule set from standard hosts files",
+      fields: {
+        files: {
+          label: "Hosts files",
+          description: "Specify the files in standard hosts format.",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        "files[]": {
+          label: "Enter value",
+          example: "/etc/oxidns/hosts.txt",
+        },
+        mode: {
+          label: "Match mode",
+          description:
+            "Choose whether a hostname matches only itself or its subdomains as well.",
+          options: {
+            exact: "Exact",
+            suffix: "With subdomains",
+          },
         },
       },
     },
