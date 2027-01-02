@@ -444,6 +444,14 @@ export const executorPluginDefinitions: PluginKindDefinition[] = [
         type: "number",
       },
       {
+        key: "stale_response_ttl",
+        description: "定义 stale 回包写入的 TTL，仅在与 lazy_cache_ttl 一起配置时生效。",
+        label: "Stale 回包 TTL(秒)",
+        type: "number",
+        default: 30,
+        advanced: true,
+      },
+      {
         key: "dump_file",
         description: "指定缓存持久化文件路径。",
         label: "持久化文件",

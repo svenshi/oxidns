@@ -577,6 +577,11 @@ export const enUSPluginDefined = {
           label: "Lazy Cache TTL (seconds)",
           description: "Enable lazy cache for positive success responses.",
         },
+        stale_response_ttl: {
+          label: "Stale reply TTL (seconds)",
+          description:
+            "Define the TTL written into stale replies; only effective together with lazy_cache_ttl.",
+        },
         dump_file: {
           label: "Persistence file",
           description: "Specify the cache persistence file path.",

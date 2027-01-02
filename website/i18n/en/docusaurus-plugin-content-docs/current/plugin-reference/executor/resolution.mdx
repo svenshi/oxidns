@@ -355,6 +355,8 @@ For A/AAAA and other non-CNAME queries, cache admission requires the requested t
     short_circuit: true
     # Serve stale responses briefly after original TTL expiry and refresh lazily
     lazy_cache_ttl: 120
+    # TTL written into stale replies; requires lazy_cache_ttl
+    stale_response_ttl: 30
     # Cache NXDOMAIN / NODATA responses too
     cache_negative: true
     # Upper bound for negative-cache TTL
@@ -386,11 +388,23 @@ For A/AAAA and other non-CNAME queries, cache admission requires the requested t
 - Purpose: Enable lazy cache for successful positive responses.
 - Behavior:
   - The original response TTL still defines the fresh-hit window.
-  - `lazy_cache_ttl` defines the stale reply TTL and keeps entries briefly available after freshness expires.
+  - The effective expiry is `max(original TTL, lazy_cache_ttl)`: once the original TTL has elapsed, the entry can be served as a stale response within this window.
   - Stale hits trigger an asynchronous background refresh.
-  - This setting does not shorten the original fresh TTL.
-  - The effective expiry is `max(original TTL, lazy_cache_ttl)`: when the original TTL is already longer, the entry expires as a whole when freshness ends and has no extra stale window. Set `lazy_cache_ttl` above those domains' original TTL to keep a stale fallback for long-TTL records.
+  - This setting does not shorten the original fresh TTL. When the original TTL is already longer than `lazy_cache_ttl`, the entry expires as a whole when freshness ends and has no extra stale window. Set `lazy_cache_ttl` above those domains' original TTL to keep a stale fallback for long-TTL records.
+  - The TTL written into stale replies is controlled by `stale_response_ttl`.
   - Without `short_circuit`, a stale hit continues through the downstream chain; any response produced downstream is not written back into this cache (the background refresh performs the update).
+
+#### `stale_response_ttl`
+
+- Type: `integer`; Required: no; Default: `30`
+- Unit: seconds
+- Purpose: Define the TTL written into the records of a stale reply served on a lazy cache hit.
+- Notes:
+  - Must be greater than 0. It has no effect when `lazy_cache_ttl` is not set.
+  - Every record in a stale reply (Answer / Authority / Additional) uses this TTL. It is not capped by the entry's original TTL.
+  - It affects stale replies only. Fresh hits still return the remaining TTL, and neither entry retention nor the background refresh changes.
+  - The value is not persisted: after a reload it applies to existing cache entries immediately.
+  - The default of 30 is the value recommended by RFC 8767. A larger stale reply TTL lets clients hold expired data longer; lower it for faster convergence, but very small values make clients re-query frequently.
 
 #### `dump_file`
 

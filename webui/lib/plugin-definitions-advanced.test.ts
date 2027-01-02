@@ -35,6 +35,7 @@ const EXPECTED_ADVANCED_FIELDS: Record<string, string[]> = {
     "upstreams[].bind_to_device",
   ],
   "executor/cache": [
+    "stale_response_ttl",
     "dump_file",
     "dump_interval",
     "max_negative_ttl",

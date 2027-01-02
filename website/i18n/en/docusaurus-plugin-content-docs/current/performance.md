@@ -30,7 +30,7 @@ Larger buffers absorb bursts. During sustained overload, they can also increase 
 
 ## Serve stale responses
 
-**If upstreams occasionally slow down and clients can tolerate an older address**, try `lazy_cache_ttl: 120`. For a positive response with a 60-second TTL, OxiDNS can serve the stale answer and refresh it in the background between seconds 60 and 120. An original TTL of 120 seconds leaves no additional stale window.
+**If upstreams occasionally slow down and clients can tolerate an older address**, try `lazy_cache_ttl: 120`. For a positive response with a 60-second TTL, OxiDNS can serve the stale answer and refresh it in the background between seconds 60 and 120. An original TTL of 120 seconds leaves no additional stale window. The TTL of stale replies is controlled by `stale_response_ttl` and defaults to 30 seconds, so clients re-query soon and pick up the refreshed answer.
 
 ## Reuse upstream connections
 
