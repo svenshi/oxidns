@@ -522,6 +522,10 @@ export const zhCNPluginDefined = {
           label: "Lazy Cache TTL(秒)",
           description: "为正向成功响应启用 lazy cache。",
         },
+        stale_response_ttl: {
+          label: "Stale 回包 TTL(秒)",
+          description: "定义 stale 回包写入的 TTL，仅在与 lazy_cache_ttl 一起配置时生效。",
+        },
         dump_file: {
           label: "持久化文件",
           description: "指定缓存持久化文件路径。",

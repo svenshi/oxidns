@@ -112,7 +112,9 @@ export const pluginFieldDocs = {
   cache: {
     size: "- 类型：`integer`；必填：否；默认值：`1024`\n- 作用：定义缓存最大条目数。",
     lazy_cache_ttl:
-      "- 类型：`integer`；必填：否；默认值：无\n- 单位：秒\n- 作用：为正向成功响应启用 lazy cache。\n- 运行影响：\n  - 原始 TTL 决定 fresh 命中窗口。\n  - `lazy_cache_ttl` 决定 stale 回包 TTL，并允许在原始 TTL 过期后短时间返回 stale 响应。\n  - stale 命中会在后台异步刷新缓存。\n  - 该配置不会缩短原始 fresh TTL。",
+      "- 类型：`integer`；必填：否；默认值：无\n- 单位：秒\n- 作用：为正向成功响应启用 lazy cache。\n- 运行影响：\n  - 原始 TTL 决定 fresh 命中窗口。\n  - 条目过期时间取 `max(原始 TTL, lazy_cache_ttl)`：原始 TTL 结束后，条目可在该窗口内作为 stale 响应返回，并在后台异步刷新缓存。\n  - 该配置不会缩短原始 fresh TTL；原始 TTL 已不短于 `lazy_cache_ttl` 时没有额外的 stale 窗口。\n  - stale 回包的 TTL 由 `stale_response_ttl` 决定。",
+    stale_response_ttl:
+      "- 类型：`integer`；必填：否；默认值：`30`\n- 单位：秒\n- 作用：定义 stale（lazy cache）命中时写入回包记录的 TTL。\n- 说明：\n  - 未配置 `lazy_cache_ttl` 时不生效。\n  - 所有 stale 回包记录统一使用该 TTL，不会按原始 TTL 裁剪；仅影响 stale 命中，不影响 fresh 命中、条目保留时间和后台刷新。\n  - 建议保持较小值（默认值即 RFC 8767 推荐的 30 秒），避免客户端长时间持有过期数据。",
     dump_file:
       "- 类型：`string`；必填：否；默认值：无\n- 作用：指定缓存持久化文件路径。",
     dump_interval:

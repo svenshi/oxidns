@@ -403,6 +403,8 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
     short_circuit: true
     # 允许在原始 TTL 过期后短时间返回 stale 响应，并异步刷新缓存
     lazy_cache_ttl: 120
+    # stale 回包写入的 TTL，需配合 lazy_cache_ttl
+    stale_response_ttl: 30
     # 开启 NXDOMAIN / NODATA 负缓存
     cache_negative: true
     # 负缓存 TTL 上限
@@ -435,11 +437,22 @@ import PluginAvailability from "@site/src/components/PluginAvailability";
 - 作用：为正向成功响应启用 lazy cache。
 - 运行影响：
   - 原始 TTL 决定 fresh 命中窗口。
-  - `lazy_cache_ttl` 决定 stale 回包 TTL，并允许在原始 TTL 过期后短时间返回 stale 响应。
-  - stale 命中会在后台异步刷新缓存。
-  - 该配置不会缩短原始 fresh TTL。
-  - 条目过期时间取 `max(原始 TTL, lazy_cache_ttl)`：当原始 TTL 已大于 `lazy_cache_ttl` 时，fresh 窗口结束后条目直接整体过期，不会有额外的 stale 窗口；如需为长 TTL 域名保留 stale 兜底，应把 `lazy_cache_ttl` 设得比这些域名的原始 TTL 更长。
+  - 条目过期时间取 `max(原始 TTL, lazy_cache_ttl)`：原始 TTL 结束后，条目可在该窗口内作为 stale 响应返回，并触发后台异步刷新。
+  - 该配置不会缩短原始 fresh TTL；原始 TTL 已不短于 `lazy_cache_ttl` 时没有额外的 stale 窗口。如需为长 TTL 域名保留 stale 兜底，应把 `lazy_cache_ttl` 设得比这些域名的原始 TTL 更长。
+  - stale 回包的 TTL 由 `stale_response_ttl` 决定。
   - 未开启 `short_circuit` 时，stale 命中后链会继续执行下游；下游产生的新响应不会回写本缓存（由后台刷新负责更新）。
+
+#### `stale_response_ttl`
+
+- 类型：`integer`；必填：否；默认值：`30`
+- 单位：秒
+- 作用：定义 stale（lazy cache）命中时写入回包记录的 TTL。
+- 说明：
+  - 必须大于 0。未配置 `lazy_cache_ttl` 时该配置不生效。
+  - stale 回包中的所有记录（Answer / Authority / Additional）统一使用该 TTL，不会按条目原始 TTL 裁剪。
+  - 仅影响 stale 命中的回包，不影响 fresh 命中（仍按剩余 TTL 返回）、条目保留时间和后台刷新。
+  - 该值不参与持久化：重载修改后，对已有缓存条目立即生效。
+  - 默认值 30 为 RFC 8767 推荐值。stale 回包 TTL 越大，客户端持有过期数据的时间越长；调小可以加快收敛，但过小的值会让客户端频繁重查。
 
 #### `dump_file`
 

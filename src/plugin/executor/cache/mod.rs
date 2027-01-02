@@ -59,6 +59,8 @@ const MINIMUM_CHANGES_TO_DUMP: u64 = 1024;
 const DEFAULT_NEGATIVE_TTL_WITHOUT_SOA: u32 = 60;
 // Default max TTL (seconds) for negative cache entries.
 const DEFAULT_MAX_NEGATIVE_TTL: u32 = 300;
+// Default TTL (seconds) written into the records of stale lazy cache replies.
+const DEFAULT_STALE_RESPONSE_TTL: u32 = 30;
 // Adaptive minimum intervals for updating LRU timestamp on cache hit.
 const TOUCH_INTERVAL_REFRESH_MS: u64 = 1000;
 const TOUCH_LOW_OCCUPANCY_PERCENT: usize = 50;
@@ -93,10 +95,20 @@ pub struct CacheConfig {
     /// Maximum number of entries allowed in the cache.
     size: Option<usize>,
 
-    /// Optional override TTL (seconds) for newly cached responses.
+    /// Optional lazy cache retention (seconds) for complete positive responses.
     ///
-    /// When set, this replaces computed positive/negative TTL.
+    /// Setting it enables lazy cache: the entry is kept until
+    /// `max(original TTL, lazy_cache_ttl)` after it was cached and is served
+    /// as a stale response once the original TTL has elapsed. It does not
+    /// shorten the fresh window.
     lazy_cache_ttl: Option<u32>,
+
+    /// Optional TTL (seconds) written into every record of a stale response.
+    ///
+    /// Ignored, with a warning, unless `lazy_cache_ttl` is set. Defaults to
+    /// `DEFAULT_STALE_RESPONSE_TTL` and is not capped by the original TTL of
+    /// the cached entry.
+    stale_response_ttl: Option<u32>,
 
     /// Optional path to persist cache contents.
     dump_file: Option<String>,
@@ -819,11 +831,10 @@ impl Cache {
     }
 
     #[inline]
-    fn stale_reply_ttl(&self, item: &CacheItem) -> u32 {
+    fn stale_reply_ttl(&self) -> u32 {
         self.config
-            .lazy_cache_ttl
-            .map(|ttl| ttl.min(item.ttl))
-            .unwrap_or(item.ttl)
+            .stale_response_ttl
+            .unwrap_or(DEFAULT_STALE_RESPONSE_TTL)
     }
 
     #[inline]
@@ -910,21 +921,20 @@ impl Cache {
                         expire_at_ms: item.expire_at_ms,
                     };
                     self.metrics.stale_hit_total.fetch_add(1, Ordering::Relaxed);
-                    let resp = Self::restore_cached_message(
-                        &item.value,
-                        context.request.id(),
-                        self.stale_reply_ttl(&item.value),
-                    );
+                    let reply_ttl = self.stale_reply_ttl();
+                    let resp =
+                        Self::restore_cached_message(&item.value, context.request.id(), reply_ttl);
                     context.set_response(resp);
 
                     debug!(
-                        "cache hit: domain={}, type={:?}, class={:?}, do={}, cd={}, ecs={}, kind=stale",
+                        "cache hit: domain={}, type={:?}, class={:?}, do={}, cd={}, ecs={}, kind=stale, ttl={}",
                         key.domain,
                         key.record_type,
                         key.dns_class,
                         key.do_bit,
                         key.cd_bit,
-                        key.ecs_scope.is_some()
+                        key.ecs_scope.is_some(),
+                        reply_ttl
                     );
                     return Some(CacheLookup {
                         key,
@@ -1634,6 +1644,7 @@ fn parse_cache_config(args: Option<Value>) -> Result<CacheConfig> {
     Ok(CacheConfig {
         size: None,
         lazy_cache_ttl: None,
+        stale_response_ttl: None,
         dump_file: None,
         dump_interval: None,
         short_circuit: None,
@@ -1667,6 +1678,14 @@ fn validate_cache_config(config: &CacheConfig) -> Result<()> {
     {
         return Err(DnsError::plugin(
             "cache lazy_cache_ttl must be greater than 0",
+        ));
+    }
+
+    if let Some(ttl) = config.stale_response_ttl
+        && ttl == 0
+    {
+        return Err(DnsError::plugin(
+            "cache stale_response_ttl must be greater than 0",
         ));
     }
 
@@ -1730,6 +1749,12 @@ impl PluginFactory for CacheFactory {
 
 impl CacheFactory {
     fn build_cache(&self, tag: String, cache_config: CacheConfig) -> Result<UninitializedPlugin> {
+        if cache_config.stale_response_ttl.is_some() && cache_config.lazy_cache_ttl.is_none() {
+            warn!(
+                plugin = %tag,
+                "cache stale_response_ttl is ignored because lazy_cache_ttl is not set"
+            );
+        }
         let metrics = Arc::new(CacheMetrics::new(tag.clone()));
         Ok(UninitializedPlugin::Executor(Box::new(Cache {
             cache_map: OnceCell::new(),
@@ -1778,6 +1803,7 @@ fn parse_cache_quick_setup(raw: &str) -> Result<CacheConfig> {
     let mut config = CacheConfig {
         size: None,
         lazy_cache_ttl: None,
+        stale_response_ttl: None,
         dump_file: None,
         dump_interval: None,
         short_circuit: None,
@@ -1862,10 +1888,13 @@ pub(crate) fn persistence_test_dump() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::net::{Ipv4Addr, SocketAddr};
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
     use async_trait::async_trait;
+    use tracing::dispatcher::Dispatch;
+    use tracing_subscriber::fmt::MakeWriter;
 
     use super::*;
     use crate::plugin::executor::Executor;
@@ -1925,6 +1954,7 @@ mod tests {
         CacheConfig {
             size: Some(128),
             lazy_cache_ttl: None,
+            stale_response_ttl: None,
             dump_file: None,
             dump_interval: None,
             short_circuit: Some(false),
@@ -2125,6 +2155,70 @@ mod tests {
             RData::A(crate::proto::rdata::A(Ipv4Addr::new(1, 1, 1, 1))),
         ));
         response
+    }
+
+    /// Seed a realistic stale lazy entry: its original TTL elapsed one second
+    /// ago while the lazy retention window is still open. `domain` is the FQDN
+    /// used in the stored response.
+    fn insert_stale_entry(cache: &Cache, domain: &str, original_ttl: u32) {
+        let now = AppClock::elapsed_millis();
+        let fresh_until_ms = now.saturating_sub(1_000);
+        cache.cache_map.get().unwrap().insert_or_update_with_meta(
+            cache_key_for_domain(super::key::normalize_domain_key(domain)),
+            Arc::new(CacheItem::new(
+                cacheable_response_for_domain(domain, original_ttl),
+                original_ttl,
+                fresh_until_ms,
+            )),
+            fresh_until_ms.saturating_sub(u64::from(original_ttl) * 1000),
+            now.saturating_add(10_000),
+            now,
+        );
+    }
+
+    /// Run `action` with a captured WARNING-level log buffer.
+    fn capture_warn_logs<T>(action: impl FnOnce() -> T) -> (T, String) {
+        #[derive(Clone, Default)]
+        struct SharedWriter {
+            buffer: Arc<Mutex<Vec<u8>>>,
+        }
+
+        struct SharedWriterGuard {
+            buffer: Arc<Mutex<Vec<u8>>>,
+        }
+
+        impl<'a> MakeWriter<'a> for SharedWriter {
+            type Writer = SharedWriterGuard;
+
+            fn make_writer(&'a self) -> Self::Writer {
+                SharedWriterGuard {
+                    buffer: self.buffer.clone(),
+                }
+            }
+        }
+
+        impl io::Write for SharedWriterGuard {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.buffer.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let writer = SharedWriter::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_max_level(Level::WARN)
+            .with_writer(writer.clone())
+            .finish();
+        let result = tracing::dispatcher::with_default(&Dispatch::new(subscriber), action);
+        let output = String::from_utf8(writer.buffer.lock().unwrap().clone())
+            .expect("captured logs should be valid utf-8");
+        (result, output)
     }
 
     fn cname_only_response_for_domain(domain: &str, ttl: u32) -> Message {
@@ -2967,39 +3061,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lazy_cache_hit_returns_stale_response_with_lazy_ttl() {
+    async fn lazy_cache_hit_returns_stale_response_with_default_stale_ttl() {
         AppClock::start();
         let mut cfg = default_test_config();
-        cfg.lazy_cache_ttl = Some(30);
+        cfg.lazy_cache_ttl = Some(300);
         let mut cache = test_cache(cfg);
         let _ = cache.init_for_test().await;
 
         let mut request = make_request_with_query("example.com.", false, false);
         request.set_id(9);
         let mut context = make_context(request);
-        let key = Cache::build_cache_key(&mut context, false).unwrap();
-
-        let mut response = Message::new();
-        response.set_rcode(Rcode::NoError);
-        response.add_question(Question::new(
-            Name::from_ascii("example.com.").unwrap(),
-            RecordType::A,
-            DNSClass::IN,
-        ));
-        response.add_answer(Record::from_rdata(
-            Name::from_ascii("example.com.").unwrap(),
-            120,
-            RData::A(crate::proto::rdata::A(Ipv4Addr::new(1, 1, 1, 1))),
-        ));
-
-        let now = AppClock::elapsed_millis();
-        cache.cache_map.get().unwrap().insert_or_update_with_meta(
-            key,
-            Arc::new(CacheItem::new(response, 120, now.saturating_sub(1_000))),
-            now.saturating_sub(121_000),
-            now.saturating_add(10_000),
-            now.saturating_sub(100),
-        );
+        insert_stale_entry(&cache, "example.com.", 120);
 
         let lookup = cache
             .try_cache_hit(&mut context, cache.cache_map.get().unwrap())
@@ -3009,8 +3081,127 @@ mod tests {
             .response()
             .expect("stale cache hit should populate response");
         assert_eq!(response.id(), 9);
-        assert_eq!(response.answers()[0].ttl(), 30);
+        assert_eq!(response.answers()[0].ttl(), DEFAULT_STALE_RESPONSE_TTL);
         assert_eq!(cache.metrics.lookup_total.load(AtomicOrdering::Relaxed), 1);
+        assert_eq!(
+            cache.metrics.stale_hit_total.load(AtomicOrdering::Relaxed),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_response_ttl_overrides_stale_reply_ttl() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.lazy_cache_ttl = Some(300);
+        cfg.stale_response_ttl = Some(45);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+
+        let mut context = make_context(make_request_with_query("example.com.", false, false));
+        insert_stale_entry(&cache, "example.com.", 120);
+
+        let lookup = cache
+            .try_cache_hit(&mut context, cache.cache_map.get().unwrap())
+            .expect("cache lookup should exist");
+        assert_eq!(lookup.hit_kind, Some(CacheHitKind::Stale));
+        let response = context
+            .response()
+            .expect("stale cache hit should populate response");
+        assert_eq!(response.answers()[0].ttl(), 45);
+    }
+
+    #[tokio::test]
+    async fn stale_response_ttl_is_not_capped_by_original_ttl() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.lazy_cache_ttl = Some(300);
+        cfg.stale_response_ttl = Some(60);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+
+        let mut context = make_context(make_request_with_query("example.com.", false, false));
+        insert_stale_entry(&cache, "example.com.", 10);
+
+        let lookup = cache
+            .try_cache_hit(&mut context, cache.cache_map.get().unwrap())
+            .expect("cache lookup should exist");
+        assert_eq!(lookup.hit_kind, Some(CacheHitKind::Stale));
+        let response = context
+            .response()
+            .expect("stale cache hit should populate response");
+        assert_eq!(response.answers()[0].ttl(), 60);
+    }
+
+    #[tokio::test]
+    async fn stale_response_ttl_does_not_affect_fresh_hit_or_retention() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.lazy_cache_ttl = Some(300);
+        cfg.stale_response_ttl = Some(45);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+
+        let mut context = make_context(make_request_with_query("example.com.", false, false));
+
+        // Seed through the regular write path so the deadlines are computed
+        // from the real config.
+        let key = Cache::build_cache_key(&mut context, false).unwrap();
+        let response = cacheable_response_for_domain("example.com.", 120);
+        let disposition = response_disposition_for_cache(&response, &key);
+        cache.update_cache_entry(
+            cache.cache_map.get().unwrap(),
+            key.clone(),
+            response,
+            120,
+            disposition,
+        );
+
+        let stored = cache
+            .cache_map
+            .get()
+            .unwrap()
+            .get_retained_cloned(&key, AppClock::elapsed_millis(), 0)
+            .expect("entry should be present");
+        assert_eq!(
+            (stored.expire_at_ms - stored.value.fresh_until_ms) / 1000,
+            180,
+            "stale_response_ttl must not change the lazy retention window"
+        );
+
+        let lookup = cache
+            .try_cache_hit(&mut context, cache.cache_map.get().unwrap())
+            .expect("cache lookup should exist");
+        assert_eq!(lookup.hit_kind, Some(CacheHitKind::Fresh));
+        let response = context
+            .response()
+            .expect("fresh cache hit should populate response");
+        assert!(
+            (119..=120).contains(&response.answers()[0].ttl()),
+            "fresh cache hit should keep the remaining original TTL"
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_hit_through_executor_returns_configured_stale_ttl() {
+        AppClock::start();
+        let mut cfg = default_test_config();
+        cfg.lazy_cache_ttl = Some(300);
+        cfg.stale_response_ttl = Some(45);
+        cfg.short_circuit = Some(true);
+        let mut cache = test_cache(cfg);
+        let _ = cache.init_for_test().await;
+
+        let mut context = make_context(make_request_with_query("example.com.", false, false));
+        insert_stale_entry(&cache, "example.com.", 120);
+
+        let step = cache.execute_with_next(&mut context, None).await.unwrap();
+
+        assert_eq!(step, ExecStep::Stop);
+        let response = context
+            .response()
+            .expect("stale cache hit should populate response");
+        assert_eq!(response.answers()[0].ttl(), 45);
         assert_eq!(
             cache.metrics.stale_hit_total.load(AtomicOrdering::Relaxed),
             1
@@ -3567,6 +3758,7 @@ mod tests {
         let cfg = CacheConfig {
             size: Some(128),
             lazy_cache_ttl: None,
+            stale_response_ttl: None,
             dump_file: Some("cache.dump".to_string()),
             dump_interval: Some(0),
             short_circuit: Some(false),
@@ -3597,6 +3789,82 @@ mod tests {
 
         assert!(validate_cache_config(&cfg).is_err());
     }
+
+    #[test]
+    fn validate_config_rejects_zero_stale_response_ttl() {
+        let mut cfg = default_test_config();
+        cfg.lazy_cache_ttl = Some(300);
+        cfg.stale_response_ttl = Some(0);
+
+        assert!(validate_cache_config(&cfg).is_err());
+    }
+
+    #[test]
+    fn validate_config_accepts_stale_response_ttl_without_lazy_cache_ttl() {
+        let mut cfg = default_test_config();
+        cfg.stale_response_ttl = Some(30);
+
+        assert!(validate_cache_config(&cfg).is_ok());
+    }
+
+    #[test]
+    fn validate_config_accepts_stale_response_ttl_with_lazy_cache_ttl() {
+        let mut cfg = default_test_config();
+        cfg.lazy_cache_ttl = Some(300);
+        cfg.stale_response_ttl = Some(30);
+
+        assert!(validate_cache_config(&cfg).is_ok());
+    }
+
+    #[test]
+    fn stale_response_ttl_without_lazy_cache_ttl_is_ignored_with_warning() {
+        let mut cfg = default_test_config();
+        cfg.stale_response_ttl = Some(30);
+
+        let (plugin, logs) = capture_warn_logs(|| {
+            CacheFactory
+                .build_cache("cache_test".to_string(), cfg)
+                .expect("stale_response_ttl alone must not fail the cache config")
+        });
+
+        assert!(matches!(plugin, UninitializedPlugin::Executor(_)));
+        assert!(
+            logs.contains("stale_response_ttl is ignored because lazy_cache_ttl is not set"),
+            "expected a warning about the ignored stale_response_ttl, got: {logs}"
+        );
+        assert!(
+            logs.contains("cache_test"),
+            "the warning should name the plugin tag"
+        );
+    }
+
+    #[test]
+    fn stale_response_ttl_with_lazy_cache_ttl_does_not_warn() {
+        let mut cfg = default_test_config();
+        cfg.lazy_cache_ttl = Some(300);
+        cfg.stale_response_ttl = Some(30);
+
+        let (_, logs) = capture_warn_logs(|| {
+            CacheFactory
+                .build_cache("cache_test".to_string(), cfg)
+                .expect("stale_response_ttl with lazy_cache_ttl should build")
+        });
+
+        assert!(logs.is_empty(), "no warning expected, got: {logs}");
+    }
+
+    #[test]
+    fn parse_cache_config_reads_stale_response_ttl() {
+        let args =
+            serde_yaml_ng::from_str::<Value>("lazy_cache_ttl: 300\nstale_response_ttl: 45\n")
+                .unwrap();
+
+        let cfg = parse_cache_config(Some(args)).expect("cache config should parse");
+
+        assert_eq!(cfg.lazy_cache_ttl, Some(300));
+        assert_eq!(cfg.stale_response_ttl, Some(45));
+    }
+
     #[tokio::test]
     async fn persistence_readiness_and_load_failure_protection() {
         #[cfg(feature = "api")]

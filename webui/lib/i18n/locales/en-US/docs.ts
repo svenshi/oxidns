@@ -117,7 +117,9 @@ export const enUSDocs = {
   cache: {
     size: "- Type: `integer`; required: no; default value: `1024`\n- Function: Define the maximum number of entries in the cache.",
     lazy_cache_ttl:
-      "- Type: `integer`; required: no; default value: none\n- Unit: seconds\n- Function: Enable lazy cache for positive successful responses.\n- Operational impact:\n  - The original TTL determines the fresh-hit window.\n  - `lazy_cache_ttl` determines the TTL returned for stale responses and allows stale data to be returned briefly after the original TTL expires.\n  - Stale hits refresh the cache asynchronously in the background.\n  - This setting does not shorten the original fresh TTL.",
+      "- Type: `integer`; required: no; default value: none\n- Unit: seconds\n- Function: Enable lazy cache for positive successful responses.\n- Operational impact:\n  - The original TTL determines the fresh-hit window.\n  - The entry expiry is `max(original TTL, lazy_cache_ttl)`: after the original TTL elapses, the entry can be returned as a stale response within this window while the cache refreshes asynchronously in the background.\n  - This setting does not shorten the original fresh TTL; an original TTL that is not shorter than `lazy_cache_ttl` leaves no extra stale window.\n  - The TTL of stale replies is controlled by `stale_response_ttl`.",
+    stale_response_ttl:
+      "- Type: `integer`; required: no; default value: `30`\n- Unit: seconds\n- Function: Define the TTL written into the records of a stale reply on a lazy cache hit.\n- Notes:\n  - It has no effect when `lazy_cache_ttl` is not set.\n  - Every record in a stale reply uses this TTL without being capped by the original TTL. It affects stale hits only, not fresh hits, entry retention, or background refresh.\n  - Keep it small (the default is the 30 seconds recommended by RFC 8767) so clients do not hold expired data for long.",
     dump_file:
       "- Type: `string`; Required: No; Default: None\n- Function: Specify the cache persistence file path.",
     dump_interval:

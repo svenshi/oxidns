@@ -579,6 +579,11 @@ export const ruRUPluginDefined = {
           description:
             "Включает ленивый кэш для успешных положительных ответов.",
         },
+        stale_response_ttl: {
+          label: "TTL устаревшего ответа (с)",
+          description:
+            "Задаёт TTL, записываемый в устаревшие ответы; действует только вместе с lazy_cache_ttl.",
+        },
         dump_file: {
           label: "Файл сохранения",
           description: "Укажите путь к файлу сохранения кэша.",
